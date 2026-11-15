@@ -78,7 +78,9 @@ forward: unforward
 	@mkdir -p .logs
 	@kubectl -n campaign port-forward --address $(PF_ADDRESS) svc/api 8080:8080 >.logs/pf-api.log 2>&1 & echo $$! > .logs/pf.pids
 	@kubectl -n campaign port-forward --address $(PF_ADDRESS) svc/provider 8081:8081 >.logs/pf-provider.log 2>&1 & echo $$! >> .logs/pf.pids
-	@sleep 2; curl -sf localhost:8080/queue && echo "  <- api ok"; curl -sf localhost:8081/stats >/dev/null && echo "provider ok"
+	@for i in 1 2 3 4 5 6 7 8 9 10; do curl -sf localhost:8080/queue >/dev/null && curl -sf localhost:8081/stats >/dev/null && break; sleep 1; done; \
+	  curl -sf localhost:8080/queue && echo "  <- api ok" && curl -sf localhost:8081/stats >/dev/null && echo "provider ok" \
+	  || { echo "port-forward not ready: see .logs/pf-api.log .logs/pf-provider.log"; exit 1; }
 
 unforward:
 	@[ -f .logs/pf.pids ] && xargs kill <.logs/pf.pids 2>/dev/null; rm -f .logs/pf.pids; true
