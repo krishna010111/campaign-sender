@@ -219,7 +219,24 @@ right `maxReplicaCount` for KEDA is set by the **downstream limit**, not by queu
 4. At 10× (100k recipients, 400 msg/s limit), what's the bottleneck: workers, Redis, or the
    per-recipient `SISMEMBER` + `SADD` round trips?
 
-## What's next
+## Running it on EKS
 
-Infrastructure: EKS cluster (console first, then Terraform), Ansible installs KEDA + Cluster
-Autoscaler + Redis, then a `ScaledObject` on `queue:jobs`, where 0 → 3 workers drives 0 → 3 nodes.
+Everything is driven from your laptop; no EC2 "runner" is needed:
+
+```
+laptop ── terraform ──► AWS API  (ECR repos, EKS cluster, node groups, autoscaler IAM)
+       ── docker push ► ECR      (images, linux/amd64, tagged with the git SHA)
+       ── ansible ────► EKS API  (metrics-server, KEDA, Cluster Autoscaler, the app)
+```
+
+| Path | What |
+|---|---|
+| `infra/00-ecr` | Three ECR repositories. Applied first (seconds) so images push while EKS builds. |
+| `infra/10-eks` | EKS 1.36 in the default VPC; `system` node group (1 × t3.medium) and `workers` node group (0–3 × t3.small, tainted); Cluster Autoscaler policy and scale-from-zero ASG tags. |
+| `ansible/deploy.yml` | Installs add-ons and the app for one scaling **stage** (`ansible/vars.yml`). |
+| `k8s/*.yml.j2` | Manifests, rendered by Ansible (registry, image tag, stage settings). |
+| `Makefile`, `scripts/up.sh` | `make reset up`, `make deploy STAGE=n`, `make watch`, `make forward`. |
+
+**Start here: [docs/scaling-stages.md](docs/scaling-stages.md).** It's the 2-hour lab plan:
+five stages that each break scaling in a different way (fixed size, HPA on CPU, Pending pods,
+data loss on scale-in) and then fix it.

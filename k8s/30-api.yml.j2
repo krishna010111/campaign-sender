@@ -1,0 +1,48 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  namespace: campaign
+  labels: { app: api }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app: api }
+  template:
+    metadata:
+      labels: { app: api }
+    spec:
+      nodeSelector: { role: system }
+      containers:
+        - name: api
+          image: {{ registry }}/campaign-api:{{ image_tag }}
+          ports:
+            - containerPort: 8080
+          env:
+            - name: REDIS_HOST
+              value: redis.campaign.svc.cluster.local
+          startupProbe:
+            httpGet: { path: /actuator/health/liveness, port: 8080 }
+            periodSeconds: 5
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: { path: /actuator/health/liveness, port: 8080 }
+            periodSeconds: 10
+          readinessProbe:
+            httpGet: { path: /actuator/health/readiness, port: 8080 }
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 100m, memory: 320Mi }
+            limits: { cpu: 250m, memory: 512Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api
+  namespace: campaign
+spec:
+  selector: { app: api }
+  ports:
+    - port: 8080
+      targetPort: 8080

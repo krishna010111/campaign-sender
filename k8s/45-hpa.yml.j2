@@ -1,0 +1,21 @@
+# Stage 2 only: the textbook autoscaler. Scale workers when average CPU passes 50% of the request.
+# 50% of 150m = 75m. Will a worker that spends its time waiting on HTTP ever get there?
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: campaign-worker
+  namespace: workers
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: campaign-worker
+  minReplicas: 1
+  maxReplicas: {{ worker_max_replicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 50

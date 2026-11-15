@@ -1,0 +1,41 @@
+# One Redis, no persistence (emptyDir). If this pod restarts, every queue and campaign is gone.
+# That is acceptable for a lab and a deliberate talking point: see README, staff question 3.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis
+  namespace: campaign
+  labels: { app: redis }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }   # a rolling update would briefly need a 4th pod in this namespace
+  selector:
+    matchLabels: { app: redis }
+  template:
+    metadata:
+      labels: { app: redis }
+    spec:
+      nodeSelector: { role: system }
+      containers:
+        - name: redis
+          image: {{ redis_image }}
+          args: ["--save", "", "--appendonly", "no"]
+          ports:
+            - containerPort: 6379
+          readinessProbe:
+            exec: { command: ["redis-cli", "ping"] }
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { cpu: 250m, memory: 256Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis
+  namespace: campaign
+spec:
+  selector: { app: redis }
+  ports:
+    - port: 6379
+      targetPort: 6379

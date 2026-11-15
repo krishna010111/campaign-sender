@@ -1,0 +1,192 @@
+# Installs the cluster add-ons and the app on an existing EKS cluster, configured for one
+# scaling STAGE (see vars.yml and docs/scaling-stages.md). Safe to re-run, and safe to move
+# between stages in either direction: whatever a stage does not use is removed.
+#
+#   make deploy STAGE=1      (fills in registry, image_tag, cluster_name, region)
+- name: Deploy campaign-sender to EKS
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - vars.yml
+  vars:
+    manifests_dir: "{{ playbook_dir }}/../k8s"
+    s: "{{ stages[stage | int] }}"
+
+  tasks:
+    - name: Check required variables
+      ansible.builtin.assert:
+        that:
+          - registry is defined and registry | length > 0
+          - image_tag is defined and image_tag | length > 0
+          - cluster_name is defined
+          - region is defined
+          - stage is defined and (stage | int) in stages
+        fail_msg: "Pass -e stage=1..5 registry=... image_tag=... cluster_name=... region=... (or use make deploy STAGE=n)"
+
+    - name: Stage
+      ansible.builtin.debug:
+        msg: "STAGE {{ stage }}: {{ s.title }}"
+
+    # ---- 1. kubeconfig ----------------------------------------------------------------------
+    - name: Point kubectl at the cluster
+      ansible.builtin.command:
+        cmd: aws eks update-kubeconfig --region {{ region }} --name {{ cluster_name }}
+      changed_when: false
+
+    - name: Wait for the system node to be Ready
+      kubernetes.core.k8s_info:
+        kind: Node
+        label_selectors: ["role=system"]
+        wait: true
+        wait_condition: { type: Ready, status: "True" }
+        wait_timeout: 600
+
+    # ---- 2. Worker node group size for this stage ---------------------------------------------
+    - name: Read the worker node group's scaling config
+      ansible.builtin.command:
+        cmd: >-
+          aws eks describe-nodegroup --region {{ region }} --cluster-name {{ cluster_name }}
+          --nodegroup-name workers --query nodegroup.scalingConfig --output json
+      register: ng
+      changed_when: false
+
+    - name: Pin or release the worker node group
+      vars:
+        current: "{{ ng.stdout | from_json }}"
+        # Stages 1-3: exactly one worker node, nothing will change it.
+        # Stages 4-5: min 0; Cluster Autoscaler moves desired between 0 and max.
+        want_min: "{{ s.worker_nodes_min }}"
+        want_desired: "{{ 1 if (s.worker_nodes_min | int) == 1 else current.desiredSize }}"
+      ansible.builtin.command:
+        cmd: >-
+          aws eks update-nodegroup-config --region {{ region }} --cluster-name {{ cluster_name }}
+          --nodegroup-name workers
+          --scaling-config minSize={{ want_min }},maxSize={{ current.maxSize }},desiredSize={{ want_desired }}
+      when: (current.minSize | int) != (want_min | int) or (current.desiredSize | int) != (want_desired | int)
+      register: ng_update
+
+    - name: Wait for the node group update to finish
+      ansible.builtin.command:
+        cmd: aws eks wait nodegroup-active --region {{ region }} --cluster-name {{ cluster_name }} --nodegroup-name workers
+      when: ng_update is changed
+      changed_when: false
+
+    # ---- 3. Platform add-ons (installed in every stage) ---------------------------------------
+    - name: Add Helm repos
+      kubernetes.core.helm_repository:
+        name: "{{ item.name }}"
+        repo_url: "{{ item.url }}"
+      loop:
+        - { name: kedacore, url: "https://kedacore.github.io/charts" }
+        - { name: metrics-server, url: "https://kubernetes-sigs.github.io/metrics-server/" }
+        - { name: autoscaler, url: "https://kubernetes.github.io/autoscaler" }
+      loop_control:
+        label: "{{ item.name }}"
+
+    # metrics-server feeds CPU/memory numbers to the HPA (stage 2) and to `kubectl top`.
+    # EKS does not install it by default.
+    - name: Install metrics-server
+      kubernetes.core.helm:
+        name: metrics-server
+        chart_ref: metrics-server/metrics-server
+        chart_version: "{{ metrics_server_chart_version }}"
+        release_namespace: metrics-server
+        create_namespace: true
+        wait: true
+        values:
+          nodeSelector: { role: system }
+          resources: "{{ small_resources }}"
+
+    # KEDA: scales worker PODS on queue length (stages 3-5 create a ScaledObject that uses it).
+    - name: Install KEDA
+      kubernetes.core.helm:
+        name: keda
+        chart_ref: kedacore/keda
+        chart_version: "{{ keda_chart_version }}"
+        release_namespace: keda
+        create_namespace: true
+        wait: true
+        wait_timeout: 10m
+        values:
+          nodeSelector: { role: system }
+          resources:
+            operator: "{{ small_resources }}"
+            metricServer: "{{ small_resources }}"
+            webhooks: "{{ small_resources }}"
+
+    # Cluster Autoscaler: scales worker NODES when pods are Pending. Only in stages 4-5.
+    - name: Install or remove Cluster Autoscaler
+      kubernetes.core.helm:
+        name: cluster-autoscaler
+        chart_ref: autoscaler/cluster-autoscaler
+        chart_version: "{{ cluster_autoscaler_chart_version }}"
+        release_namespace: cluster-autoscaler
+        create_namespace: true
+        state: "{{ 'present' if s.cluster_autoscaler else 'absent' }}"
+        wait: true
+        wait_timeout: 10m
+        values:
+          cloudProvider: aws
+          awsRegion: "{{ region }}"
+          autoDiscovery:
+            clusterName: "{{ cluster_name }}"   # finds ASGs tagged k8s.io/cluster-autoscaler/<name>
+          image:
+            tag: "{{ cluster_autoscaler_image_tag }}"
+          nodeSelector: { role: system }
+          resources: "{{ small_resources }}"
+          extraArgs:
+            scale-down-unneeded-time: "{{ scale_down_unneeded_time }}"
+            scale-down-delay-after-add: "{{ scale_down_unneeded_time }}"
+            expander: least-waste
+            v: 2   # log level: shows each scale-up / scale-down decision
+
+    # ---- 4. The app -------------------------------------------------------------------------
+    # Remove the scaler this stage does NOT use first, so HPA and KEDA never fight over replicas.
+    - name: Remove the unused worker scaler
+      kubernetes.core.k8s:
+        state: absent
+        template: "{{ manifests_dir }}/{{ item.file }}"
+      loop:
+        - { file: 45-hpa.yml.j2, used: "{{ s.worker_scaler == 'hpa' }}" }
+        - { file: 50-scaledobject.yml.j2, used: "{{ s.worker_scaler == 'keda' }}" }
+      when: not (item.used | bool)
+      loop_control:
+        label: "{{ item.file }}"
+
+    - name: Apply namespaces, redis, provider, api, worker
+      kubernetes.core.k8s:
+        state: present
+        apply: true
+        template: "{{ manifests_dir }}/{{ item }}"
+      loop:
+        - 00-namespaces.yml.j2
+        - 10-redis.yml.j2
+        - 20-provider.yml.j2
+        - 30-api.yml.j2
+        - 40-worker.yml.j2
+
+    - name: Apply this stage's worker scaler
+      kubernetes.core.k8s:
+        state: present
+        apply: true
+        template: "{{ manifests_dir }}/{{ '45-hpa.yml.j2' if s.worker_scaler == 'hpa' else '50-scaledobject.yml.j2' }}"
+      when: s.worker_scaler != 'none'
+
+    - name: Wait for redis, provider and api to be available
+      kubernetes.core.k8s_info:
+        kind: Deployment
+        namespace: campaign
+        name: "{{ item }}"
+        wait: true
+        wait_condition: { type: Available, status: "True" }
+        wait_timeout: 300
+      loop: [redis, provider, api]
+
+    - name: Next steps
+      ansible.builtin.debug:
+        msg:
+          - "STAGE {{ stage }}: {{ s.title }}  (docs/scaling-stages.md says what to look for)"
+          - "make forward    # api on localhost:8080, provider on localhost:8081"
+          - "make watch      # nodes + worker pods, live (second terminal)"
+          - "make reset-data && ID=$(scripts/send-campaign.sh 10000) && scripts/watch.sh $ID"

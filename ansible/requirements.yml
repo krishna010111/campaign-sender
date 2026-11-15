@@ -1,0 +1,5 @@
+# ansible-galaxy collection install -r ansible/requirements.yml
+# Python side: pip install kubernetes  (kubernetes.core talks to the API through it)
+collections:
+  - name: kubernetes.core
+    version: "6.6.0"

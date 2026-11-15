@@ -4,3 +4,8 @@ target/
 *.iml
 .vscode/
 .DS_Store
+.logs/
+.terraform/
+*.tfstate
+*.tfstate.*
+.terraform.lock.hcl
