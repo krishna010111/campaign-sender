@@ -6,7 +6,7 @@ deliberately unreliable, rate-limited fake SMS provider. The goal: **every recip
 message exactly once**, even when workers crash, get scaled in, or the provider misbehaves.
 
 The app comes first. Later it runs on EKS, where KEDA scales workers 0 → N on queue length and
-Cluster Autoscaler adds and removes nodes for them.
+a node scaler adds and removes nodes for them (Cluster Autoscaler in a normal account).
 
 ```
  curl POST /campaigns
@@ -226,24 +226,26 @@ right `maxReplicaCount` for KEDA is set by the **downstream limit**, not by queu
 ```bash
 cp lab.env.example lab.env      # paste the lab's AWS keys here (gitignored)
 scripts/toolbox.sh              # shell with terraform, aws, kubectl, helm, ansible, mvn, jq
-(toolbox) make reset up         # ~25 min: ECR, EKS + ElastiCache, images, deploy stage 1
+(toolbox) make reset up         # ~25 min: ECR, EKS + node ASGs, images, deploy stage 1
 ```
 
 ```
-toolbox ── terraform ──► AWS API   ECR repos, EKS 1.36 + node groups, ElastiCache Redis (TLS)
+toolbox ── terraform ──► AWS API   ECR repos, EKS 1.36, self-managed node ASGs (+ ElastiCache if allowed)
         ── mvn jib ────► ECR       app images, linux/amd64, tagged with the git SHA
-        ── ansible ────► EKS API   metrics-server, KEDA, Cluster Autoscaler, the app
+        ── ansible ────► EKS API   metrics-server, KEDA, the app
+        ── node-scaler ► AWS API   resizes the worker ASG from Pending pods (stages 4-5)
 ```
 
 | Path | What |
 |---|---|
 | `tools/Dockerfile`, `scripts/toolbox.sh` | The toolbox image (pinned tool versions) and the script that runs it with your repo mounted |
 | `infra/00-ecr` | Three ECR repositories. Applied first (seconds) so images push while EKS builds. |
-| `infra/10-eks` | EKS in the default VPC: `system` node group (1 × t3.medium), `workers` node group (0–3 × t3.small, tainted), Cluster Autoscaler policy + scale-from-zero ASG tags. `redis.tf`: ElastiCache Redis 7.1, TLS, `noeviction`, reachable only from the cluster security group. |
+| `infra/10-eks` | EKS in the default VPC. `iam.tf`: cluster and node roles (created if the lab lacks them). `nodes.tf`: **self-managed** Auto Scaling groups (`campaign-system` 1 × t3.medium, `campaign-workers` 0–3 × t3.small, tainted), because the playground denies managed node groups. `redis.tf`: ElastiCache Redis 7.1 with TLS, **off by default** (the playground denies it). |
 | `ansible/deploy.yml` | Installs add-ons and the app for one scaling **stage** (`ansible/vars.yml`) |
 | `k8s/*.yml.j2` | Manifests, rendered by Ansible (registry, image tag, Redis endpoint, stage settings) |
 | `Makefile`, `scripts/up.sh` | `make reset up`, `make deploy STAGE=n`, `make watch`, `make forward` |
-| `scripts/rcli.sh` | `redis-cli` against ElastiCache, through the `tools` pod |
+| `scripts/rcli.sh` | `redis-cli` against the cluster's Redis, through the `tools` pod |
+| `scripts/node-scaler.sh` | Stand-in for Cluster Autoscaler, run from the toolbox (the playground can't give the node role autoscaling permissions) |
 
 Both apps take `REDIS_SSL=true` for ElastiCache's encryption in transit. Locally it defaults to
 `false`, so the experiments above are unchanged.

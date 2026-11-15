@@ -8,10 +8,18 @@ the stage that fixes it.
 make deploy STAGE=1   fixed size               -> slow, and paying for idle capacity
 make deploy STAGE=2   HPA on CPU               -> never scales: wrong signal
 make deploy STAGE=3   KEDA on queue length     -> pods scale, nodes don't: Pending
-make deploy STAGE=4   + Cluster Autoscaler     -> scales up and down... and loses messages
+make deploy STAGE=4   + node scaler            -> scales up and down... and loses messages
 make deploy STAGE=5   reliable worker, sane    -> scales 0 -> 3 -> 0, nothing lost
                       scale-down
 ```
+
+> **What the KodeKloud playground allows (found out the hard way, 15 Nov):** `eks:CreateCluster`
+> yes, `eks:CreateNodegroup` **no**, Fargate **no**, ElastiCache **explicitly denied**, extra
+> permissions on the node role **no**. So this repo runs **self-managed nodes** (Auto Scaling groups
+> running the EKS AMI, `infra/10-eks/nodes.tf`), a **Redis pod** instead of ElastiCache, and
+> **`scripts/node-scaler.sh`** instead of Cluster Autoscaler. In a normal AWS account, flip
+> `use_elasticache=true` and use managed node groups plus Cluster Autoscaler; the lessons are the same.
+> The policy is also time-boxed: every permission expires 2 hours after the lab starts.
 
 All five run on the same cluster: moving between stages takes about 1 minute (the playbook adds
 what the stage needs and removes what it doesn't). Stage settings live in `ansible/vars.yml`.
@@ -27,7 +35,7 @@ what the stage needs and removes what it doesn't). Stage settings live in `ansib
 | Time | Step | Notes |
 |---|---|---|
 | 0:00 | Start the lab, paste its keys into `lab.env`, `scripts/toolbox.sh`, then `make check` | Everything below runs inside the toolbox shell |
-| 0:03 | `make reset up` | ECR → (EKS + ElastiCache in parallel, in the background) + Jib pushes images → deploy stage 1. About 22–28 min total. **Read "Concepts" below while it runs.** |
+| 0:03 | `make reset up` | ECR → (EKS + node ASGs, in the background) + Jib pushes images → deploy stage 1. About 22–28 min total. **Read "Concepts" below while it runs.** |
 | 0:30 | Stage 1 | 12 min |
 | 0:42 | Stage 2 | 8 min (no need to wait for the campaign to finish) |
 | 0:50 | Stage 3 | 10 min |
@@ -60,6 +68,7 @@ the port-forwards. Exit terminal A last, because the container stops with it.
 |---|---|---|
 | A | `make watch` | Nodes, worker pods, HPA/ScaledObject, queue length, autoscaler decisions |
 | B | `kubectl -n workers logs -f -l app=campaign-worker --prefix --max-log-requests 5` | Worker logs, including from pods that are about to be killed. Re-run it after new pods appear. |
+| D (stages 4–5) | `make node-scaler` | Adds/removes worker nodes: our stand-in for Cluster Autoscaler |
 | C | `make forward` once, then campaigns: `make reset-data && ID=$(scripts/send-campaign.sh 6000) && scripts/watch.sh $ID` | Progress, msg/s, duplicates |
 
 ---
@@ -75,6 +84,7 @@ the port-forwards. Exit terminal A last, because the container stops with it.
                                                  yes    │ no
                                                   ▼     ▼
                                               Running  Pending ──► Cluster Autoscaler
+                                                                     │ (here: make node-scaler)
                                                                      │ "a node from group
                                                                      │  'workers' would fit it"
                                                                      ▼
@@ -105,20 +115,27 @@ the port-forwards. Exit terminal A last, because the container stops with it.
  your Mac ─ Docker ─ toolbox container ── terraform / jib / ansible / kubectl ──► AWS + EKS API
                                                                                (public endpoint)
  default VPC ──────────────────────────────────────────────────────────────────────────────────
- │  EKS node group "system" (1 × t3.medium)      EKS node group "workers" (0–3 × t3.small)
- │    campaign: api, provider                       workers: campaign-worker × 0..3
- │    keda, metrics-server, cluster-autoscaler
+ │  ASG "campaign-system" (1 × t3.medium)        ASG "campaign-workers" (0–3 × t3.small)
+ │    campaign: api, provider, redis                workers: campaign-worker × 0..3
+ │    keda, metrics-server                               │
  │    tools: redis-cli (for you)                         │
- │             │                                         │ TLS :6379, allowed only from the
- │             └───────────────┬─────────────────────────┘   cluster security group
- │                             ▼
- │                  ElastiCache Redis 7.1 (1 × cache.t3.micro, noeviction)
+ │                                                       │
+ │    (ElastiCache Redis with TLS in accounts that allow it: -var use_elasticache=true)
+ │
+ │  toolbox: scripts/node-scaler.sh ── aws autoscaling update-auto-scaling-group ──► "campaign-workers"
  ─────────────────────────────────────────────────────────────────────────────────────────────
  ECR: campaign-api, campaign-worker, fake-sms-provider   (pushed by Jib, pulled by the nodes)
 ```
 
 Look inside Redis any time with `scripts/rcli.sh` (interactive) or `scripts/rcli.sh LLEN queue:jobs`.
-ElastiCache has no public endpoint, so this runs `redis-cli` in the `tools` pod.
+It runs `redis-cli` in the `tools` pod, which works the same for the Redis pod and for ElastiCache
+(which has no public endpoint).
+
+**Self-managed nodes, briefly:** each node is a plain EC2 instance from an Auto Scaling group.
+At boot, `nodeadm` reads the cluster name, endpoint and CA from user data and starts the kubelet
+with `--node-labels=role=...` (and the taint, for workers). EKS lets it join because its role
+has an `EC2_LINUX` access entry. That's everything a managed node group does for you, minus
+draining nodes before they're replaced.
 
 **Playground limits that shaped the design:** max 3 nodes per node group, max 3 pods per
 namespace (so workers get their own namespace and max out at 3 replicas; `campaign` has exactly
@@ -206,16 +223,17 @@ You saw: running ____, pending ____, the FailedScheduling message: ____________.
 
 ---
 
-## Stage 4: Cluster Autoscaler, scale-down tuned to 0 s "to save money"
+## Stage 4: a node scaler, and pod scale-down tuned to 0 s "to save money"
 
 ```bash
-make deploy STAGE=4        # installs Cluster Autoscaler, releases the node group (min 0),
-                           # sets the ScaledObject's scale-down stabilization window to 0 s
+make deploy STAGE=4        # releases the worker ASG (min 0), sets the ScaledObject's
+                           # scale-down stabilization window to 0 s
+make node-scaler           # terminal D, leave it running for stages 4 and 5
 ```
 
-Give it ~3 minutes before sending the campaign. The idle worker node is now *unneeded*, and
-Cluster Autoscaler should remove it, so you start from **zero worker nodes**:
-`kubectl -n cluster-autoscaler logs deploy/cluster-autoscaler | grep -i "removing"`.
+Give it ~3 minutes before sending the campaign. KEDA has scaled the idle worker to 0, so the
+worker node is *unneeded*, and the node scaler removes it after 2 minutes (`scale-down: nodes 1 -> 0`).
+You start from **zero worker nodes**.
 
 ```bash
 make reset-data && ID=$(scripts/send-campaign.sh 6000) && scripts/watch.sh $ID
@@ -227,7 +245,7 @@ make reset-data && ID=$(scripts/send-campaign.sh 6000) && scripts/watch.sh $ID
 |---|---|---|
 | 0:00 | campaign created, 60 batches queued | watch.sh |
 | 0:10 | KEDA: 0 → 1 → 3 replicas. All 3 **Pending** (no worker nodes) | make watch |
-| 0:20 | Cluster Autoscaler: `Scale-up: setting group eks-workers-… size to 3` (or 1, then 3) | make watch, last decisions |
+| 0:20 | node scaler: `scale-up: 3 worker pods (3 pending), nodes 0 -> 3` | terminal D, make watch |
 | 1:30–3:00 | nodes join, `READY True`; pods Running; JVMs start | make watch |
 | then | throughput climbs to **~40 msg/s** (provider limit), and `429s` start counting | watch.sh |
 
@@ -239,8 +257,11 @@ make reset-data && ID=$(scripts/send-campaign.sh 6000) && scripts/watch.sh $ID
 - When the queue is empty: `state: SENDING` forever, `delivered` short by a few hundred
   (the killed batches plus the ~2% dropped errors). `curl -s localhost:8080/queue` shows
   `processing: 0`, so nothing even remembers the missing work.
-- 2 minutes after the pods are gone, Cluster Autoscaler removes the empty nodes:
-  `removing empty node ip-…`. Back to 0 worker nodes.
+- 2 minutes after the pods are gone, the node scaler lowers the ASG: `scale-down: nodes 3 -> 0`.
+  Back to 0 worker nodes.
+- Watch partial scale-downs too (3 → 1 nodes while one worker is still busy). The ASG picks
+  *which* instances to terminate, and it may pick the busy one. Real Cluster Autoscaler avoids this
+  by choosing an empty node, draining it, and terminating exactly that instance.
 
 **Why:** autoscaling turns *scale-in* into a routine, frequent event. Every scale-in sends
 SIGTERM to a worker that is probably busy. Code that was "fine" when pods lived for days now loses
@@ -290,7 +311,7 @@ aws ec2 terminate-instances --instance-ids $(aws ec2 describe-instances \
 ```
 
 Expect: that worker's batch sits in `processing` until its heartbeat expires, then the API logs
-`worker … is dead: requeued 1 unfinished batch(es)`. Cluster Autoscaler replaces the node, and the
+`worker … is dead: requeued 1 unfinished batch(es)`. The ASG replaces the instance, and the
 campaign still completes with 0 duplicates.
 
 You saw: delivered ____/6000, duplicates ____, dedupedByKey ____.
@@ -316,15 +337,14 @@ long the queue is.
 
 ## Playground gotchas
 
-- **`AccessDenied` on `aws_iam_role_policy.cluster_autoscaler`**: the playground may not allow
-  adding a policy to `AmazonEKSNodeRole`. Run `terraform -chdir=infra/10-eks apply -var manage_autoscaler_iam=false`.
-  Stages 1–3 still work. For 4–5, Cluster Autoscaler logs AccessDenied and won't resize. You can
-  still play its part by hand:
-  `aws eks update-nodegroup-config --cluster-name campaign --nodegroup-name workers --scaling-config minSize=0,maxSize=3,desiredSize=3`.
+- **Nodes never appear** (`kubectl get nodes` empty after ~5 min): check the ASG's activity,
+  `aws autoscaling describe-scaling-activities --auto-scaling-group-name campaign-system --max-items 2`.
+  If instances launched but didn't join, open the EC2 console → instance → *Get system log* and
+  look for `nodeadm` errors.
 - **`ImagePullBackOff` from ECR**: the node role needs `AmazonEC2ContainerRegistryReadOnly` (the
-  pre-made role normally has it): `aws iam list-attached-role-policies --role-name AmazonEKSNodeRole`.
-- **ElastiCache denied, or the node type isn't allowed**: `terraform -chdir=infra/10-eks apply -var use_elasticache=false`,
-  then `make deploy STAGE=n`. The playbook notices that `redis_host` is empty and deploys the Redis pod instead.
+  attachment is in `infra/10-eks/iam.tf`): `aws iam list-attached-role-policies --role-name AmazonEKSNodeRole`.
+- **ElastiCache** is off by default (the playground denies it). In an account that allows it:
+  `terraform -chdir=infra/10-eks apply -var use_elasticache=true`, then `make deploy STAGE=n`.
 - **Ansible's "Check Redis is reachable" step fails**: if it's a *timeout*, the security group rule
   is missing (`aws ec2 describe-security-group-rules --filters Name=group-id,Values=<redis sg>`).
   If it's *Connection reset*, one side uses TLS and the other doesn't (`REDIS_SSL` must be `true`
@@ -355,8 +375,10 @@ long the queue is.
    that send the same SIGTERM (hint: think about what platform teams do on Tuesdays).
 2. Scaling from zero nodes costs ~2–3 minutes per campaign. When is it worth keeping one warm
    node, and how would you do it (min size 1? a low-priority "placeholder" pod)?
-3. Cluster Autoscaler vs Karpenter: Karpenter picks instance types per Pending pod instead of
-   resizing fixed node groups. Which of today's problems would that change, and which not at all?
+3. Cluster Autoscaler vs Karpenter vs today's node-scaler: Karpenter picks instance types per
+   Pending pod instead of resizing fixed groups. Which of today's problems would each one change?
+   Why does Cluster Autoscaler run *inside* the cluster with the node role, and what's the risk of
+   running a scaler with a human's credentials, as we did here?
 4. At 10× (100k recipients, a provider that allows 400 msg/s), what's the first bottleneck now:
    worker count, the 3-node cap, Redis, or the per-recipient Redis round trips?
 5. ElastiCache here is one node with `noeviction`. What happens to campaigns when it fails over (or
