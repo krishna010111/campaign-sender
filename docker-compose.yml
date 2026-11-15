@@ -1,0 +1,41 @@
+# Local run of the whole system. Build the jars first:  mvn -B package
+#   docker compose up --build -d                    # 1 reliable worker
+#   docker compose up -d --scale worker=3           # 3 workers
+#   WORKER_MODE=naive docker compose up -d worker   # switch workers to naive mode
+services:
+  redis:
+    image: redis:8.2-alpine
+    ports: ["6379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      retries: 15
+
+  provider:
+    build: ./fake-sms-provider
+    ports: ["8081:8081"]
+    environment:
+      PROVIDER_RATE_PER_SECOND: "40"
+      PROVIDER_FAIL_BEFORE_SEND_PCT: "1.0"
+      PROVIDER_FAIL_AFTER_SEND_PCT: "1.0"
+
+  api:
+    build: ./campaign-api
+    ports: ["8080:8080"]
+    environment:
+      REDIS_HOST: redis
+    depends_on:
+      redis: { condition: service_healthy }
+
+  worker:
+    build: ./campaign-worker
+    environment:
+      REDIS_HOST: redis
+      PROVIDER_URL: http://provider:8081
+      WORKER_MODE: ${WORKER_MODE:-reliable}
+      SEND_CONCURRENCY: "3"
+    # docker stop sends SIGTERM, waits this long, then SIGKILL (Kubernetes does the same).
+    stop_grace_period: 30s
+    depends_on:
+      redis: { condition: service_healthy }
+      provider: { condition: service_started }

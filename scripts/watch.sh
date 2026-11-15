@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Prints one line every 2 seconds: queue depth, campaign progress, provider score, send rate.
+# Usage: scripts/watch.sh CAMPAIGN_ID
+set -euo pipefail
+
+API="${API:-http://localhost:8080}"
+PROVIDER="${PROVIDER:-http://localhost:8081}"
+ID="${1:?usage: watch.sh CAMPAIGN_ID}"
+
+printf '%-8s %-9s %-7s %-6s %-10s %-9s %-6s %-6s %-6s %-6s %s\n' \
+  time state waiting inflt delivered failed sent dupes dedup 429s msg/s
+prev_sent=$(curl -sf "$PROVIDER/stats" | jq .sent)
+while true; do
+  q=$(curl -sf "$API/queue")
+  c=$(curl -sf "$API/campaigns/$ID")
+  p=$(curl -sf "$PROVIDER/stats")
+  sent=$(jq .sent <<<"$p")
+  printf '%-8s %-9s %-7s %-6s %-10s %-9s %-6s %-6s %-6s %-6s %s\n' \
+    "$(date +%H:%M:%S)" \
+    "$(jq -r .state <<<"$c")" \
+    "$(jq .waiting <<<"$q")" "$(jq .processing <<<"$q")" \
+    "$(jq .delivered <<<"$c")/$(jq .total <<<"$c")" "$(jq .failed <<<"$c")" \
+    "$sent" "$(jq .duplicateDeliveries <<<"$p")" "$(jq .dedupedByKey <<<"$p")" \
+    "$(jq .rejected429 <<<"$p")" "$(( (sent - prev_sent) / 2 ))"
+  prev_sent=$sent
+  [[ "$(jq -r .state <<<"$c")" == COMPLETED ]] && break
+  sleep 2
+done

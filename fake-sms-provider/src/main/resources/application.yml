@@ -1,0 +1,28 @@
+server:
+  port: ${PORT:8081}
+  shutdown: graceful
+
+spring:
+  application:
+    name: fake-sms-provider
+  threads:
+    virtual:
+      enabled: true   # each request sleeps 50-200 ms; virtual threads make that cheap
+
+provider:
+  rate-per-second: ${PROVIDER_RATE_PER_SECOND:40}
+  burst: ${PROVIDER_BURST:40}
+  min-latency-ms: ${PROVIDER_MIN_LATENCY_MS:50}
+  max-latency-ms: ${PROVIDER_MAX_LATENCY_MS:200}
+  fail-before-send-pct: ${PROVIDER_FAIL_BEFORE_SEND_PCT:1.0}
+  fail-after-send-pct: ${PROVIDER_FAIL_AFTER_SEND_PCT:1.0}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
