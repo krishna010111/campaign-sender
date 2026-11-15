@@ -1,0 +1,34 @@
+# Stages 3-5. KEDA reads the length of the Redis list queue:jobs every 10 s and sets the worker
+# Deployment's replicas to ceil(length / listLength), clamped to [minReplicaCount, maxReplicaCount]:
+#   0 batches   -> 0 workers (after cooldownPeriod)
+#   1-5         -> 1 worker
+#   100 batches -> 20, clamped to 3
+# Under the hood KEDA creates and drives an HPA for 1..N and does the 0 <-> 1 step itself,
+# because a plain HPA cannot scale to zero.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: campaign-worker
+  namespace: workers
+spec:
+  scaleTargetRef:
+    name: campaign-worker
+  minReplicaCount: 0
+  maxReplicaCount: {{ worker_max_replicas }}
+  pollingInterval: 10   # seconds between queue checks
+  cooldownPeriod: 60    # seconds of empty queue before going from 1 to 0 (default is 300)
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleDown:
+          # How long the desired count must stay lower before pods are removed.
+          # Stage 4 sets 0 ("save money, scale down instantly"); watch what that does to workers
+          # that are in the middle of a batch.
+          stabilizationWindowSeconds: {{ s.scale_down_window }}
+  triggers:
+    - type: redis
+      metadata:
+        address: "{{ redis_endpoint }}:6379"
+        enableTLS: "{{ redis_tls | string | lower }}"
+        listName: queue:jobs
+        listLength: "5"   # target batches waiting per worker

@@ -1,0 +1,33 @@
+# A pod that only holds redis-cli, so you (and scripts/rcli.sh) can look inside Redis.
+# ElastiCache has no public endpoint and its security group only admits the EKS cluster, so the
+# way in is from a pod. Usage: scripts/rcli.sh LLEN queue:jobs
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis-cli
+  namespace: tools
+  labels: { app: redis-cli }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app: redis-cli }
+  template:
+    metadata:
+      labels: { app: redis-cli }
+    spec:
+      nodeSelector: { role: system }
+      containers:
+        - name: redis-cli
+          image: {{ redis_image }}
+          command: ["sleep", "infinity"]
+          env:
+            - name: REDIS_HOST
+              value: "{{ redis_endpoint }}"
+            # --insecure skips certificate verification in this debugging tool only (the alpine
+            # image may not carry the CA bundle). The apps and KEDA do verify the certificate.
+            - name: REDIS_CLI_FLAGS
+              value: "{{ '--tls --insecure' if redis_tls else '' }}"
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { cpu: 100m, memory: 64Mi }

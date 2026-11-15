@@ -12,6 +12,8 @@ spring:
     redis:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
+      ssl:
+        enabled: ${REDIS_SSL:false}   # true for ElastiCache with encryption in transit
 
 reaper:
   interval-ms: 10000

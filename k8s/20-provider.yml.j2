@@ -1,0 +1,50 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: provider
+  namespace: campaign
+  labels: { app: provider }
+spec:
+  replicas: 1   # must stay 1: its rate limit and duplicate counters live in memory
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app: provider }
+  template:
+    metadata:
+      labels: { app: provider }
+    spec:
+      nodeSelector: { role: system }
+      containers:
+        - name: provider
+          image: {{ registry }}/fake-sms-provider:{{ image_tag }}
+          ports:
+            - containerPort: 8081
+          env:
+            - name: PROVIDER_RATE_PER_SECOND
+              value: "{{ provider_rate_per_second }}"
+          # Spring Boot on a 250m CPU limit takes 20-60 s to start. The startup probe gives it up
+          # to 150 s before liveness checks begin; without it the pod gets killed while booting.
+          startupProbe:
+            httpGet: { path: /actuator/health/liveness, port: 8081 }
+            periodSeconds: 5
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: { path: /actuator/health/liveness, port: 8081 }
+            periodSeconds: 10
+          readinessProbe:
+            httpGet: { path: /actuator/health/readiness, port: 8081 }
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 100m, memory: 320Mi }
+            limits: { cpu: 250m, memory: 512Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: provider
+  namespace: campaign
+spec:
+  selector: { app: provider }
+  ports:
+    - port: 8081
+      targetPort: 8081

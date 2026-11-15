@@ -1,0 +1,61 @@
+# `replicas` is set only in stage 1 (no autoscaler). When HPA or KEDA owns the count, setting it
+# here would make every re-deploy fight the autoscaler and reset the count.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: campaign-worker
+  namespace: workers
+  labels: { app: campaign-worker }
+spec:
+{% if s.worker_scaler == 'none' %}
+  replicas: 1
+{% endif %}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0         # never a 4th pod: the namespace allows 3
+      maxUnavailable: 1
+  selector:
+    matchLabels: { app: campaign-worker }
+  template:
+    metadata:
+      labels: { app: campaign-worker }
+    spec:
+      # Only on the worker node group (label) and allowed past its taint (toleration).
+      nodeSelector: { role: workers }
+      tolerations:
+        - key: dedicated
+          operator: Equal
+          value: workers
+          effect: NoSchedule
+      # One worker per node. With 3 workers you need 3 nodes, so pod scaling drives node scaling
+      # and you can watch it. (In production you'd usually pack pods instead and spread with
+      # topologySpreadConstraints, not a hard rule.)
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels: { app: campaign-worker }
+              topologyKey: kubernetes.io/hostname
+      # SIGTERM -> the worker finishes its batch (SHUTDOWN_GRACE_MS) -> exits. Kubernetes waits this
+      # long before SIGKILL; keep it longer than SHUTDOWN_GRACE_MS.
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: worker
+          image: {{ registry }}/campaign-worker:{{ image_tag }}
+          env:
+            - name: WORKER_MODE
+              value: "{{ s.worker_mode }}"
+            - name: REDIS_HOST
+              value: "{{ redis_endpoint }}"
+            - name: REDIS_SSL
+              value: "{{ redis_tls | string | lower }}"
+            - name: PROVIDER_URL
+              value: http://provider.campaign.svc.cluster.local:8081
+            - name: SEND_CONCURRENCY
+              value: "3"
+            - name: SHUTDOWN_GRACE_MS
+              value: "25000"
+          resources:
+            requests: { cpu: 150m, memory: 256Mi }
+            limits: { cpu: 250m, memory: 512Mi }

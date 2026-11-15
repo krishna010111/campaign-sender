@@ -13,6 +13,11 @@
     <!-- Plain Java on purpose: no framework hides the queue, the retries or the shutdown. -->
     <artifactId>campaign-worker</artifactId>
 
+    <properties>
+        <!-- main class for the jar manifest and for Jib -->
+        <start-class>dev.campaign.worker.WorkerMain</start-class>
+    </properties>
+
     <dependencies>
         <dependency>
             <groupId>redis.clients</groupId>
@@ -37,6 +42,15 @@
     <build>
         <finalName>campaign-worker</finalName>
         <plugins>
+            <plugin>
+                <groupId>com.google.cloud.tools</groupId>
+                <artifactId>jib-maven-plugin</artifactId>
+                <configuration>
+                    <container>
+                        <mainClass>dev.campaign.worker.WorkerMain</mainClass>
+                    </container>
+                </configuration>
+            </plugin>
             <!-- Builds one runnable jar with all dependencies inside: java -jar campaign-worker.jar -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
