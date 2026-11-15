@@ -26,8 +26,23 @@ TTY=(); [[ -t 0 && -t 1 ]] && TTY=(-it)
 
 # Second terminal: join the running container.
 if [[ -n "$(docker ps -q --filter "name=^${NAME}$")" ]]; then
-  exec docker exec "${TTY[@]}" "$NAME" "$@"
+  exec docker exec ${TTY[@]+"${TTY[@]}"} "$NAME" "$@"
 fi
+
+# A failed start (e.g. port in use) can leave a stopped container holding the name.
+docker rm -f "$NAME" >/dev/null 2>&1 || true
+
+# Publish 8080/8081 (for `make forward`) only if they are free on your Mac. Something else on the
+# port (often the local java -jar experiments or docker compose) would make docker run fail.
+PORT_ARGS=()
+for port in 8080 8081; do
+  if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
+    echo ">> port $port is busy on your Mac (lsof -nP -iTCP:$port -sTCP:LISTEN); not publishing it."
+    echo "   The toolbox still works; only reaching that port from your Mac's browser/curl won't."
+  else
+    PORT_ARGS+=(-p "127.0.0.1:$port:$port")
+  fi
+done
 
 if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
   echo ">> building $IMAGE (first time: ~3-5 min)"
@@ -37,11 +52,11 @@ fi
 ENV_ARGS=(-e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e AWS_SESSION_TOKEN -e "AWS_REGION=${AWS_REGION:-us-east-1}")
 [[ -f lab.env ]] && ENV_ARGS+=(--env-file lab.env)
 
-exec docker run --rm "${TTY[@]}" --name "$NAME" \
+exec docker run --rm ${TTY[@]+"${TTY[@]}"} --name "$NAME" \
   -v "$PWD":/work -w /work \
   -v campaign-m2:/root/.m2 \
   "${ENV_ARGS[@]}" \
   -e KUBECONFIG=/work/.kube/config \
   -e PF_ADDRESS=0.0.0.0 \
-  -p 127.0.0.1:8080:8080 -p 127.0.0.1:8081:8081 \
+  ${PORT_ARGS[@]+"${PORT_ARGS[@]}"} \
   "$IMAGE" "$@"
