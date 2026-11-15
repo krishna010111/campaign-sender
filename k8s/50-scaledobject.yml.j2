@@ -28,6 +28,7 @@ spec:
   triggers:
     - type: redis
       metadata:
-        address: redis.campaign.svc.cluster.local:6379
+        address: "{{ redis_endpoint }}:6379"
+        enableTLS: "{{ redis_tls | string | lower }}"
         listName: queue:jobs
         listLength: "5"   # target batches waiting per worker

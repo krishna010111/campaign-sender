@@ -12,6 +12,11 @@
   vars:
     manifests_dir: "{{ playbook_dir }}/../k8s"
     s: "{{ stages[stage | int] }}"
+    # redis_host comes from Terraform (infra/10-eks output). Empty = ElastiCache is off, so a
+    # Redis pod is deployed in the cluster instead (no TLS).
+    redis_managed: "{{ (redis_host | default('')) | length > 0 }}"
+    redis_endpoint: "{{ redis_host if redis_managed | bool else 'redis.campaign.svc.cluster.local' }}"
+    redis_tls: "{{ redis_managed | bool }}"
 
   tasks:
     - name: Check required variables
@@ -26,7 +31,9 @@
 
     - name: Stage
       ansible.builtin.debug:
-        msg: "STAGE {{ stage }}: {{ s.title }}"
+        msg:
+          - "STAGE {{ stage }}: {{ s.title }}"
+          - "Redis: {{ ('ElastiCache ' ~ redis_endpoint ~ ' (TLS)') if redis_managed | bool else 'in-cluster pod (ElastiCache off)' }}"
 
     # ---- 1. kubeconfig ----------------------------------------------------------------------
     - name: Point kubectl at the cluster
@@ -154,17 +161,23 @@
       loop_control:
         label: "{{ item.file }}"
 
-    - name: Apply namespaces, redis, provider, api, worker
+    - name: Apply namespaces, provider, api, worker, redis-cli
       kubernetes.core.k8s:
         state: present
         apply: true
         template: "{{ manifests_dir }}/{{ item }}"
       loop:
         - 00-namespaces.yml.j2
-        - 10-redis.yml.j2
+        - 15-redis-cli.yml.j2
         - 20-provider.yml.j2
         - 30-api.yml.j2
         - 40-worker.yml.j2
+
+    - name: In-cluster Redis pod (only when ElastiCache is off)
+      kubernetes.core.k8s:
+        state: "{{ 'absent' if redis_managed | bool else 'present' }}"
+        apply: "{{ not (redis_managed | bool) }}"
+        template: "{{ manifests_dir }}/10-redis.yml.j2"
 
     - name: Apply this stage's worker scaler
       kubernetes.core.k8s:
@@ -173,7 +186,7 @@
         template: "{{ manifests_dir }}/{{ '45-hpa.yml.j2' if s.worker_scaler == 'hpa' else '50-scaledobject.yml.j2' }}"
       when: s.worker_scaler != 'none'
 
-    - name: Wait for redis, provider and api to be available
+    - name: Wait for provider and api (and the Redis pod, if used) to be available
       kubernetes.core.k8s_info:
         kind: Deployment
         namespace: campaign
@@ -181,7 +194,19 @@
         wait: true
         wait_condition: { type: Available, status: "True" }
         wait_timeout: 300
-      loop: [redis, provider, api]
+      loop: "{{ ['provider', 'api'] + ([] if redis_managed | bool else ['redis']) }}"
+
+    # Proves the network path end to end before you send a campaign: DNS for the endpoint, the
+    # security group rule from the cluster SG, and the TLS handshake. A timeout here means SG;
+    # "Connection reset" means TLS on one side only.
+    - name: Check Redis is reachable from inside the cluster
+      ansible.builtin.command:
+        cmd: kubectl -n tools exec deploy/redis-cli -- sh -c 'redis-cli -h "$REDIS_HOST" $REDIS_CLI_FLAGS PING'
+      register: ping
+      retries: 10
+      delay: 6
+      until: "'PONG' in ping.stdout"
+      changed_when: false
 
     - name: Next steps
       ansible.builtin.debug:

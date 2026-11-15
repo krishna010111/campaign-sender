@@ -26,8 +26,8 @@ what the stage needs and removes what it doesn't). Stage settings live in `ansib
 
 | Time | Step | Notes |
 |---|---|---|
-| 0:00 | Start the lab, export credentials, `make check` | Paste the lab user's keys: `export AWS_ACCESS_KEY_ID=… AWS_SECRET_ACCESS_KEY=…` |
-| 0:03 | `make reset up` | ECR → EKS in background + images → deploy stage 1. About 22–28 min total. **Read "Concepts" below while it runs.** |
+| 0:00 | Start the lab, paste its keys into `lab.env`, `scripts/toolbox.sh`, then `make check` | Everything below runs inside the toolbox shell |
+| 0:03 | `make reset up` | ECR → (EKS + ElastiCache in parallel, in the background) + Jib pushes images → deploy stage 1. About 22–28 min total. **Read "Concepts" below while it runs.** |
 | 0:30 | Stage 1 | 12 min |
 | 0:42 | Stage 2 | 8 min (no need to wait for the campaign to finish) |
 | 0:50 | Stage 3 | 10 min |
@@ -38,11 +38,23 @@ what the stage needs and removes what it doesn't). Stage settings live in `ansib
 
 If you are running late, cut stage 2 short (5 minutes is enough to see it doesn't scale) and skip stage 6.
 
-**Before the lab (on your laptop, not lab time):** `make check` should list everything as ok.
-You need terraform, aws, kubectl, helm, ansible-playbook (`pip install ansible-core kubernetes`),
-docker (with buildx), mvn, jq, java 21.
+**Before the lab (on your Mac, not lab time): Docker is the only thing to install.**
+
+```bash
+brew install --cask docker            # or OrbStack; start it once
+cp lab.env.example lab.env            # gitignored; you'll paste each lab's keys here
+scripts/toolbox.sh                    # first run builds the toolbox image (~3-5 min), then a shell
+(toolbox) make check                  # every tool "ok"; the AWS line fails until a lab is running
+```
+
+The toolbox container holds terraform, aws, kubectl, helm, ansible, Java 21, Maven and jq.
+Exiting it loses nothing: the repo (including Terraform state and `.kube/config`) is your Mac's
+folder mounted at `/work`. Images are built by **Jib** from Maven, so no Docker-in-Docker is needed.
 
 ### Terminals you'll keep open
+
+Open each one with `scripts/toolbox.sh`. The 2nd and 3rd join the same container, so they share
+the port-forwards. Exit terminal A last, because the container stops with it.
 
 | Terminal | Command | What it's for |
 |---|---|---|
@@ -86,6 +98,27 @@ docker (with buildx), mvn, jq, java 21.
 - **Requests, not usage, drive scheduling.** A pod that requests 150m CPU takes 150m of a node's
   allocatable capacity whether it uses 5m or 250m. Our anti-affinity rule (one worker per node)
   makes the effect easy to see: 3 workers need 3 nodes.
+
+**Where everything runs:**
+
+```
+ your Mac ─ Docker ─ toolbox container ── terraform / jib / ansible / kubectl ──► AWS + EKS API
+                                                                               (public endpoint)
+ default VPC ──────────────────────────────────────────────────────────────────────────────────
+ │  EKS node group "system" (1 × t3.medium)      EKS node group "workers" (0–3 × t3.small)
+ │    campaign: api, provider                       workers: campaign-worker × 0..3
+ │    keda, metrics-server, cluster-autoscaler
+ │    tools: redis-cli (for you)                         │
+ │             │                                         │ TLS :6379, allowed only from the
+ │             └───────────────┬─────────────────────────┘   cluster security group
+ │                             ▼
+ │                  ElastiCache Redis 7.1 (1 × cache.t3.micro, noeviction)
+ ─────────────────────────────────────────────────────────────────────────────────────────────
+ ECR: campaign-api, campaign-worker, fake-sms-provider   (pushed by Jib, pulled by the nodes)
+```
+
+Look inside Redis any time with `scripts/rcli.sh` (interactive) or `scripts/rcli.sh LLEN queue:jobs`.
+ElastiCache has no public endpoint, so this runs `redis-cli` in the `tools` pod.
 
 **Playground limits that shaped the design:** max 3 nodes per node group, max 3 pods per
 namespace (so workers get their own namespace and max out at 3 replicas; `campaign` has exactly
@@ -290,8 +323,18 @@ long the queue is.
   `aws eks update-nodegroup-config --cluster-name campaign --nodegroup-name workers --scaling-config minSize=0,maxSize=3,desiredSize=3`.
 - **`ImagePullBackOff` from ECR**: the node role needs `AmazonEC2ContainerRegistryReadOnly` (the
   pre-made role normally has it): `aws iam list-attached-role-policies --role-name AmazonEKSNodeRole`.
-- **`exec format error`**: the image was built for arm64 (Apple Silicon). `make images` forces
-  `linux/amd64`; don't build with plain `docker build`.
+- **ElastiCache denied, or the node type isn't allowed**: `terraform -chdir=infra/10-eks apply -var use_elasticache=false`,
+  then `make deploy STAGE=n`. The playbook notices that `redis_host` is empty and deploys the Redis pod instead.
+- **Ansible's "Check Redis is reachable" step fails**: if it's a *timeout*, the security group rule
+  is missing (`aws ec2 describe-security-group-rules --filters Name=group-id,Values=<redis sg>`).
+  If it's *Connection reset*, one side uses TLS and the other doesn't (`REDIS_SSL` must be `true`
+  for ElastiCache). Locally we tested the second one: a client without TLS against a TLS-only
+  Redis fails with exactly `java.net.SocketException: Connection reset`.
+- **`CROSSSLOT Keys in request don't hash to the same slot`**: you turned on ElastiCache *cluster
+  mode*. The worker's `BLMOVE queue:jobs → queue:processing:<id>` touches two keys. Keep cluster
+  mode off (as in `redis.tf`), or rename the keys with a hash tag, e.g. `{queue}:jobs`.
+- **`make up` takes longer to tear down**: ElastiCache deletion takes 5–10 min. It doesn't matter
+  in the lab (it's wiped), but `make down` will be slow.
 - **Kubernetes version not offered**: if `1.36` is rejected, check
   `aws eks describe-cluster-versions --query 'clusterVersions[].clusterVersion'`, set
   `kubernetes_version`, and move `cluster_autoscaler_image_tag` to the same minor.
@@ -316,3 +359,6 @@ long the queue is.
    resizing fixed node groups. Which of today's problems would that change, and which not at all?
 4. At 10× (100k recipients, a provider that allows 400 msg/s), what's the first bottleneck now:
    worker count, the 3-node cap, Redis, or the per-recipient Redis round trips?
+5. ElastiCache here is one node with `noeviction`. What happens to campaigns when it fails over (or
+   restarts) with no replica? What does a replica buy you, and what does it NOT protect against
+   (hint: replication is asynchronous)?

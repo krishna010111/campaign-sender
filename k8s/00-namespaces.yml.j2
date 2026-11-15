@@ -1,7 +1,8 @@
 # The playground allows at most 3 pods per namespace, which shapes this layout:
-#   campaign: redis, fake-sms-provider, campaign-api   (3 pods, full)
-#   workers:  campaign-worker x 0..3                   (KEDA's maxReplicaCount is 3 for this reason)
-#   keda, cluster-autoscaler: created by their Helm releases
+#   campaign: fake-sms-provider, campaign-api (+ redis only when ElastiCache is off)
+#   workers:  campaign-worker x 0..3          (KEDA's maxReplicaCount is 3 for this reason)
+#   tools:    redis-cli, a debugging pod for looking inside Redis/ElastiCache
+#   keda, metrics-server, cluster-autoscaler: created by their Helm releases
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -11,3 +12,8 @@ apiVersion: v1
 kind: Namespace
 metadata:
   name: workers
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tools

@@ -12,6 +12,11 @@
 
     <artifactId>fake-sms-provider</artifactId>
 
+    <properties>
+        <!-- main class for the jar manifest and for Jib -->
+        <start-class>dev.campaign.provider.FakeSmsProviderApplication</start-class>
+    </properties>
+
     <dependencies>
         <dependency>
             <groupId>org.springframework.boot</groupId>
@@ -34,6 +39,10 @@
             <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
+            </plugin>
+            <plugin>
+                <groupId>com.google.cloud.tools</groupId>
+                <artifactId>jib-maven-plugin</artifactId>
             </plugin>
         </plugins>
     </build>

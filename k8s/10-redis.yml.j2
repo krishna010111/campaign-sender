@@ -1,5 +1,5 @@
-# One Redis, no persistence (emptyDir). If this pod restarts, every queue and campaign is gone.
-# That is acceptable for a lab and a deliberate talking point: see README, staff question 3.
+# FALLBACK ONLY: deployed when ElastiCache is off (terraform -var use_elasticache=false).
+# One Redis, no persistence. If this pod restarts, every queue and campaign is gone.
 apiVersion: apps/v1
 kind: Deployment
 metadata:

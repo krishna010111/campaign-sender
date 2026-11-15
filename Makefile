@@ -1,5 +1,6 @@
 # Everything runs from your laptop with the lab's AWS credentials exported in this shell.
 #
+#   scripts/toolbox.sh    a shell with every tool below (only Docker needed on your Mac)
 #   make check            who am I, are the tools installed
 #   make up               ECR -> (EKS in background | build+push images) -> deploy STAGE=1
 #   make deploy STAGE=n   move to scaling stage n (1..5), see docs/scaling-stages.md
@@ -14,10 +15,17 @@ REGION      ?= us-east-1
 CLUSTER     ?= campaign
 STAGE       ?= 1
 TF          ?= terraform
-TAG         ?= $(shell git rev-parse --short HEAD)
+# Image tag = git SHA. Uncommitted changes get a unique "-dirty-<time>" suffix: re-pushing the
+# same tag would leave nodes running the image they already cached under that tag.
+TAG         ?= $(shell git rev-parse --short HEAD)$(shell git diff --quiet HEAD 2>/dev/null || date +-dirty-%m%d%H%M%S)
+# deploy uses the tag of the last `make images`, so both steps always agree.
+DEPLOY_TAG   = $(shell cat .logs/image-tag 2>/dev/null || echo $(TAG))
 SERVICES    := campaign-api campaign-worker fake-sms-provider
+# 127.0.0.1 normally; the toolbox sets 0.0.0.0 so the forwarded ports reach your Mac.
+PF_ADDRESS  ?= 127.0.0.1
 # Read lazily (=, not :=) so it works right after `make ecr` in the same run.
 REGISTRY     = $(shell $(TF) -chdir=infra/00-ecr output -json 2>/dev/null | jq -r '.registry.value // empty' 2>/dev/null)
+REDIS_HOST   = $(shell $(TF) -chdir=infra/10-eks output -json 2>/dev/null | jq -r '.redis_host.value // empty' 2>/dev/null)
 
 export AWS_REGION := $(REGION)
 export ANSIBLE_CONFIG := $(CURDIR)/ansible/ansible.cfg
@@ -26,7 +34,7 @@ export ANSIBLE_CONFIG := $(CURDIR)/ansible/ansible.cfg
 
 check:
 	@aws sts get-caller-identity --query '[Account,Arn]' --output text
-	@for t in $(TF) aws kubectl helm ansible-playbook docker mvn jq java; do \
+	@for t in $(TF) aws kubectl helm ansible-playbook mvn jq java; do \
 	  command -v $$t >/dev/null && echo "ok      $$t" || echo "MISSING $$t"; done
 	@python3 -c 'import kubernetes' 2>/dev/null && echo "ok      python kubernetes" || echo "MISSING python kubernetes (pip install kubernetes)"
 
@@ -34,16 +42,15 @@ ecr:
 	$(TF) -chdir=infra/00-ecr init -input=false -upgrade >/dev/null
 	$(TF) -chdir=infra/00-ecr apply -input=false -auto-approve
 
-# --platform linux/amd64: the nodes are x86 (t3). An image built on an Apple Silicon Mac is arm64
-# by default and fails on the node with "exec format error".
+# Jib builds and pushes all three images from Maven: no Docker daemon needed, always linux/amd64
+# (the nodes are x86), and only changed layers are uploaded. The ECR password is a 12-hour token.
 images:
 	@test -n "$(REGISTRY)" || { echo "no registry: run make ecr first"; exit 1; }
-	mvn -B -q package -DskipTests
-	aws ecr get-login-password | docker login --username AWS --password-stdin $(REGISTRY)
-	@for s in $(SERVICES); do \
-	  echo ">> $(REGISTRY)/$$s:$(TAG)"; \
-	  docker buildx build --platform linux/amd64 -t $(REGISTRY)/$$s:$(TAG) --push $$s || exit 1; \
-	done
+	mvn -B -q package -DskipTests jib:build \
+	  -Dimage.registry=$(REGISTRY) -Dimage.tag=$(TAG) \
+	  -Djib.to.auth.username=AWS -Djib.to.auth.password="$$(aws ecr get-login-password)"
+	@mkdir -p .logs && echo "$(TAG)" > .logs/image-tag
+	@for s in $(SERVICES); do echo "pushed $(REGISTRY)/$$s:$(TAG)"; done
 
 eks:
 	$(TF) -chdir=infra/10-eks init -input=false -upgrade >/dev/null
@@ -56,12 +63,12 @@ deploy:
 	@test -n "$(REGISTRY)" || { echo "no registry: run make ecr first"; exit 1; }
 	ansible-galaxy collection install -r ansible/requirements.yml >/dev/null
 	ansible-playbook ansible/deploy.yml -e stage=$(STAGE) -e registry=$(REGISTRY) \
-	  -e image_tag=$(TAG) -e cluster_name=$(CLUSTER) -e region=$(REGION)
+	  -e image_tag=$(DEPLOY_TAG) -e cluster_name=$(CLUSTER) -e region=$(REGION) -e redis_host=$(REDIS_HOST)
 
 forward: unforward
 	@mkdir -p .logs
-	@kubectl -n campaign port-forward svc/api 8080:8080 >.logs/pf-api.log 2>&1 & echo $$! > .logs/pf.pids
-	@kubectl -n campaign port-forward svc/provider 8081:8081 >.logs/pf-provider.log 2>&1 & echo $$! >> .logs/pf.pids
+	@kubectl -n campaign port-forward --address $(PF_ADDRESS) svc/api 8080:8080 >.logs/pf-api.log 2>&1 & echo $$! > .logs/pf.pids
+	@kubectl -n campaign port-forward --address $(PF_ADDRESS) svc/provider 8081:8081 >.logs/pf-provider.log 2>&1 & echo $$! >> .logs/pf.pids
 	@sleep 2; curl -sf localhost:8080/queue && echo "  <- api ok"; curl -sf localhost:8081/stats >/dev/null && echo "provider ok"
 
 unforward:
@@ -71,7 +78,7 @@ watch:
 	scripts/watch-cluster.sh
 
 reset-data:
-	kubectl -n campaign exec deploy/redis -- redis-cli FLUSHALL
+	scripts/rcli.sh FLUSHALL
 	curl -sf -X POST localhost:8081/stats/reset >/dev/null && echo "provider stats reset (needs make forward)"
 
 down: unforward

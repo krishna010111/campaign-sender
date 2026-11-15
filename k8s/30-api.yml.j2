@@ -21,7 +21,9 @@ spec:
             - containerPort: 8080
           env:
             - name: REDIS_HOST
-              value: redis.campaign.svc.cluster.local
+              value: "{{ redis_endpoint }}"
+            - name: REDIS_SSL
+              value: "{{ redis_tls | string | lower }}"
           startupProbe:
             httpGet: { path: /actuator/health/liveness, port: 8080 }
             periodSeconds: 5

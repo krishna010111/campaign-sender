@@ -47,7 +47,9 @@ spec:
             - name: WORKER_MODE
               value: "{{ s.worker_mode }}"
             - name: REDIS_HOST
-              value: redis.campaign.svc.cluster.local
+              value: "{{ redis_endpoint }}"
+            - name: REDIS_SSL
+              value: "{{ redis_tls | string | lower }}"
             - name: PROVIDER_URL
               value: http://provider.campaign.svc.cluster.local:8081
             - name: SEND_CONCURRENCY

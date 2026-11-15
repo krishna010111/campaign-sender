@@ -221,21 +221,32 @@ right `maxReplicaCount` for KEDA is set by the **downstream limit**, not by queu
 
 ## Running it on EKS
 
-Everything is driven from your laptop; no EC2 "runner" is needed:
+**Only Docker is needed on your Mac.** Every other tool lives in a toolbox container:
+
+```bash
+cp lab.env.example lab.env      # paste the lab's AWS keys here (gitignored)
+scripts/toolbox.sh              # shell with terraform, aws, kubectl, helm, ansible, mvn, jq
+(toolbox) make reset up         # ~25 min: ECR, EKS + ElastiCache, images, deploy stage 1
+```
 
 ```
-laptop ── terraform ──► AWS API  (ECR repos, EKS cluster, node groups, autoscaler IAM)
-       ── docker push ► ECR      (images, linux/amd64, tagged with the git SHA)
-       ── ansible ────► EKS API  (metrics-server, KEDA, Cluster Autoscaler, the app)
+toolbox ── terraform ──► AWS API   ECR repos, EKS 1.36 + node groups, ElastiCache Redis (TLS)
+        ── mvn jib ────► ECR       app images, linux/amd64, tagged with the git SHA
+        ── ansible ────► EKS API   metrics-server, KEDA, Cluster Autoscaler, the app
 ```
 
 | Path | What |
 |---|---|
+| `tools/Dockerfile`, `scripts/toolbox.sh` | The toolbox image (pinned tool versions) and the script that runs it with your repo mounted |
 | `infra/00-ecr` | Three ECR repositories. Applied first (seconds) so images push while EKS builds. |
-| `infra/10-eks` | EKS 1.36 in the default VPC; `system` node group (1 × t3.medium) and `workers` node group (0–3 × t3.small, tainted); Cluster Autoscaler policy and scale-from-zero ASG tags. |
-| `ansible/deploy.yml` | Installs add-ons and the app for one scaling **stage** (`ansible/vars.yml`). |
-| `k8s/*.yml.j2` | Manifests, rendered by Ansible (registry, image tag, stage settings). |
-| `Makefile`, `scripts/up.sh` | `make reset up`, `make deploy STAGE=n`, `make watch`, `make forward`. |
+| `infra/10-eks` | EKS in the default VPC: `system` node group (1 × t3.medium), `workers` node group (0–3 × t3.small, tainted), Cluster Autoscaler policy + scale-from-zero ASG tags. `redis.tf`: ElastiCache Redis 7.1, TLS, `noeviction`, reachable only from the cluster security group. |
+| `ansible/deploy.yml` | Installs add-ons and the app for one scaling **stage** (`ansible/vars.yml`) |
+| `k8s/*.yml.j2` | Manifests, rendered by Ansible (registry, image tag, Redis endpoint, stage settings) |
+| `Makefile`, `scripts/up.sh` | `make reset up`, `make deploy STAGE=n`, `make watch`, `make forward` |
+| `scripts/rcli.sh` | `redis-cli` against ElastiCache, through the `tools` pod |
+
+Both apps take `REDIS_SSL=true` for ElastiCache's encryption in transit. Locally it defaults to
+`false`, so the experiments above are unchanged.
 
 **Start here: [docs/scaling-stages.md](docs/scaling-stages.md).** It's the 2-hour lab plan:
 five stages that each break scaling in a different way (fixed size, HPA on CPU, Pending pods,

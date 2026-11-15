@@ -6,6 +6,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import redis.clients.jedis.DefaultJedisClientConfig;
 import redis.clients.jedis.RedisClient;
 import redis.clients.jedis.UnifiedJedis;
 import redis.clients.jedis.args.ListDirection;
@@ -30,7 +31,11 @@ public final class WorkerMain {
         log.info("worker {} starting in {} mode, concurrency {}", cfg.workerId(),
                 cfg.reliable() ? "RELIABLE" : "NAIVE", cfg.sendConcurrency());
 
-        UnifiedJedis redis = RedisClient.builder().hostAndPort(cfg.redisHost(), cfg.redisPort()).build();
+        UnifiedJedis redis = RedisClient.builder()
+                .hostAndPort(cfg.redisHost(), cfg.redisPort())
+                // TLS: the JVM's default trust store already trusts the Amazon CA behind ElastiCache.
+                .clientConfig(DefaultJedisClientConfig.builder().ssl(cfg.redisSsl()).build())
+                .build();
         JsonMapper json = JsonMapper.builder().build();
         BatchProcessor processor = new BatchProcessor(cfg, redis, new SmsClient(cfg.providerUrl()));
         CountDownLatch stopped = new CountDownLatch(1);

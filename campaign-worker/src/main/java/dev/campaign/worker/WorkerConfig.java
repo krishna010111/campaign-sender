@@ -15,6 +15,7 @@ record WorkerConfig(
         boolean reliable,
         String redisHost,
         int redisPort,
+        boolean redisSsl,
         String providerUrl,
         int sendConcurrency,
         int maxAttempts,
@@ -34,6 +35,7 @@ record WorkerConfig(
                 mode.equals("reliable"),
                 env.getOrDefault("REDIS_HOST", "localhost"),
                 Integer.parseInt(env.getOrDefault("REDIS_PORT", "6379")),
+                Boolean.parseBoolean(env.getOrDefault("REDIS_SSL", "false")), // true for ElastiCache TLS
                 env.getOrDefault("PROVIDER_URL", "http://localhost:8081"),
                 Integer.parseInt(env.getOrDefault("SEND_CONCURRENCY", "3")),
                 Integer.parseInt(env.getOrDefault("MAX_ATTEMPTS", "6")),

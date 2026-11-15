@@ -2,8 +2,8 @@
 # Brings the whole system up in a fresh lab, in the order that wastes the least time:
 #
 #   1. ECR repos             ~10 s
-#   2. EKS cluster + nodes   ~15-18 min  <- started in the background ...
-#      images build + push   ~3-6 min    <- ... while this runs in the foreground
+#   2. EKS + ElastiCache     ~15-18 min  <- started in the background (built in parallel) ...
+#      Jib builds + pushes   ~2-5 min    <- ... while this runs in the foreground
 #   3. Ansible deploy        ~4-6 min
 #
 # Usage: STAGE=1 scripts/up.sh   (make up does this)

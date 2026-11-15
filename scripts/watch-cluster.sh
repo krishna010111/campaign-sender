@@ -3,10 +3,11 @@
 # Shows the two things that scale (worker pods, worker nodes), the scalers that drive them,
 # and the signal KEDA reads (the queue length).
 set -uo pipefail
+cd "$(dirname "$0")/.."
 
 while true; do
   out=$(
-    echo "=== $(date +%H:%M:%S)   queue:jobs = $(kubectl -n campaign exec deploy/redis -- redis-cli LLEN queue:jobs 2>/dev/null || echo '?') batches waiting"
+    echo "=== $(date +%H:%M:%S)   queue:jobs = $(scripts/rcli.sh LLEN queue:jobs 2>/dev/null || echo '?') batches waiting"
     echo
     kubectl get nodes -o custom-columns='NODE:.metadata.name,GROUP:.metadata.labels.role,TYPE:.metadata.labels.node\.kubernetes\.io/instance-type,READY:.status.conditions[?(@.type=="Ready")].status,CREATED:.metadata.creationTimestamp' 2>&1
     echo

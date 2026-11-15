@@ -27,5 +27,50 @@
         <java.version>21</java.version>
         <jedis.version>7.5.3</jedis.version>
         <maven-shade-plugin.version>3.6.2</maven-shade-plugin.version>
+        <jib-maven-plugin.version>3.5.2</jib-maven-plugin.version>
+        <!-- Overridden by `make images`: -Dimage.registry=<acct>.dkr.ecr...  -Dimage.tag=<git sha> -->
+        <image.registry>local</image.registry>
+        <image.tag>dev</image.tag>
     </properties>
+
+    <build>
+        <pluginManagement>
+            <plugins>
+                <!--
+                  Jib builds the container image straight from the compiled classes and pushes it to
+                  the registry. No Docker daemon, no Dockerfile. Layers: dependencies / resources /
+                  classes, so a code change re-uploads only the small classes layer.
+                -->
+                <plugin>
+                    <groupId>com.google.cloud.tools</groupId>
+                    <artifactId>jib-maven-plugin</artifactId>
+                    <version>${jib-maven-plugin.version}</version>
+                    <configuration>
+                        <from>
+                            <!-- ECR Public's copy of the official image: no Docker Hub pull limits -->
+                            <image>public.ecr.aws/docker/library/eclipse-temurin:21-jre</image>
+                            <!-- EKS nodes are x86 (t3). Always amd64, even when built on an Apple Silicon Mac. -->
+                            <platforms>
+                                <platform>
+                                    <architecture>amd64</architecture>
+                                    <os>linux</os>
+                                </platform>
+                            </platforms>
+                        </from>
+                        <to>
+                            <image>${image.registry}/${project.artifactId}:${image.tag}</image>
+                        </to>
+                        <container>
+                            <!-- Size the heap from the container's memory limit, not the node's RAM -->
+                            <jvmFlags>
+                                <jvmFlag>-XX:MaxRAMPercentage=70</jvmFlag>
+                            </jvmFlags>
+                            <user>10001</user>
+                            <!-- Jib starts java directly as PID 1, so SIGTERM reaches the JVM -->
+                        </container>
+                    </configuration>
+                </plugin>
+            </plugins>
+        </pluginManagement>
+    </build>
 </project>

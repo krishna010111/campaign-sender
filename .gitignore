@@ -9,3 +9,5 @@ target/
 *.tfstate
 *.tfstate.*
 .terraform.lock.hcl
+.kube/
+lab.env
