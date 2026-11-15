@@ -33,7 +33,8 @@ export ANSIBLE_CONFIG := $(CURDIR)/ansible/ansible.cfg
 .PHONY: check ecr images eks up deploy forward unforward watch reset-data down reset
 
 check:
-	@aws sts get-caller-identity --query '[Account,Arn]' --output text
+	@aws sts get-caller-identity --query '[Account,Arn]' --output text 2>/dev/null \
+	  || echo "AWS     credentials not accepted: is a lab running, and are its keys in lab.env (no quotes)? Then restart the toolbox."
 	@for t in $(TF) aws kubectl helm ansible-playbook mvn jq java; do \
 	  command -v $$t >/dev/null && echo "ok      $$t" || echo "MISSING $$t"; done
 	@python3 -c 'import kubernetes' 2>/dev/null && echo "ok      python kubernetes" || echo "MISSING python kubernetes (pip install kubernetes)"

@@ -49,8 +49,18 @@ if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
   docker build -t "$IMAGE" tools
 fi
 
-ENV_ARGS=(-e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e AWS_SESSION_TOKEN -e "AWS_REGION=${AWS_REGION:-us-east-1}")
-[[ -f lab.env ]] && ENV_ARGS+=(--env-file lab.env)
+# Credentials come from ONE place: lab.env if it exists, otherwise your Mac shell's exports.
+# (Mixing them let stale keys exported in the shell override fresh ones in lab.env.)
+ENV_ARGS=(-e "AWS_REGION=${AWS_REGION:-us-east-1}")
+if [[ -f lab.env ]]; then
+  if grep -qE '^AWS_[A-Z_]+=["'"'"' ]|[ "'"'"']$' lab.env; then
+    echo ">> lab.env has quotes or spaces around a value. Docker keeps them as part of the key, so AWS"
+    echo "   will reject it. Write KEY=value with nothing else."
+  fi
+  ENV_ARGS+=(--env-file lab.env)
+else
+  ENV_ARGS+=(-e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e AWS_SESSION_TOKEN)
+fi
 
 exec docker run --rm ${TTY[@]+"${TTY[@]}"} --name "$NAME" \
   -v "$PWD":/work -w /work \
