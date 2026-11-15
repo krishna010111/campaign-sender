@@ -36,9 +36,3 @@ variable "worker_max_nodes" {
     error_message = "The KodeKloud playground allows 1 to 3 nodes per node group."
   }
 }
-
-variable "manage_autoscaler_iam" {
-  description = "Attach the Cluster Autoscaler policy to the pre-made node role. Set false if the playground denies iam:PutRolePolicy."
-  type        = bool
-  default     = true
-}

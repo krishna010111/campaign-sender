@@ -6,6 +6,7 @@
 #   make deploy STAGE=n   move to scaling stage n (1..5), see docs/scaling-stages.md
 #   make forward          port-forward api :8080 and provider :8081 to localhost
 #   make watch            live view of nodes, worker pods, scalers, queue depth
+#   make node-scaler      stages 4-5: adds/removes worker nodes (stand-in for Cluster Autoscaler)
 #   make reset-data       wipe Redis + provider counters between experiments
 #   make down             destroy everything (optional: the lab is wiped anyway)
 #   make reset            forget local Terraform state (run at the start of every NEW lab)
@@ -25,12 +26,13 @@ SERVICES    := campaign-api campaign-worker fake-sms-provider
 PF_ADDRESS  ?= 127.0.0.1
 # Read lazily (=, not :=) so it works right after `make ecr` in the same run.
 REGISTRY     = $(shell $(TF) -chdir=infra/00-ecr output -json 2>/dev/null | jq -r '.registry.value // empty' 2>/dev/null)
+WORKERS_ASG  = $(shell $(TF) -chdir=infra/10-eks output -json 2>/dev/null | jq -r '.workers_asg_name.value // empty' 2>/dev/null)
 REDIS_HOST   = $(shell $(TF) -chdir=infra/10-eks output -json 2>/dev/null | jq -r '.redis_host.value // empty' 2>/dev/null)
 
 export AWS_REGION := $(REGION)
 export ANSIBLE_CONFIG := $(CURDIR)/ansible/ansible.cfg
 
-.PHONY: check ecr images eks up deploy forward unforward watch reset-data down reset
+.PHONY: check ecr images eks up deploy forward unforward watch node-scaler reset-data down reset
 
 check:
 	@aws sts get-caller-identity --query '[Account,Arn]' --output text 2>/dev/null \
@@ -70,7 +72,7 @@ deploy:
 	@test -n "$(REGISTRY)" || { echo "no registry: run make ecr first"; exit 1; }
 	ansible-galaxy collection install -r ansible/requirements.yml >/dev/null
 	ansible-playbook ansible/deploy.yml -e stage=$(STAGE) -e registry=$(REGISTRY) \
-	  -e image_tag=$(DEPLOY_TAG) -e cluster_name=$(CLUSTER) -e region=$(REGION) -e redis_host=$(REDIS_HOST)
+	  -e image_tag=$(DEPLOY_TAG) -e cluster_name=$(CLUSTER) -e region=$(REGION) -e redis_host=$(REDIS_HOST) -e workers_asg=$(WORKERS_ASG)
 
 forward: unforward
 	@mkdir -p .logs
@@ -84,12 +86,15 @@ unforward:
 watch:
 	scripts/watch-cluster.sh
 
+# Stages 4-5: our stand-in for Cluster Autoscaler (see the script's header). Own terminal.
+node-scaler:
+	TF=$(TF) scripts/node-scaler.sh
+
 reset-data:
 	scripts/rcli.sh FLUSHALL
 	curl -sf -X POST localhost:8081/stats/reset >/dev/null && echo "provider stats reset (needs make forward)"
 
 down: unforward
-	-helm uninstall cluster-autoscaler -n cluster-autoscaler
 	@roles=$$($(TF) -chdir=infra/10-eks state list 2>/dev/null | grep -q '^aws_iam_role.cluster' && echo true || echo false); \
 	$(TF) -chdir=infra/10-eks destroy -input=false -auto-approve -var cluster_name=$(CLUSTER) -var region=$(REGION) -var create_eks_roles=$$roles
 	$(TF) -chdir=infra/00-ecr destroy -input=false -auto-approve

@@ -12,7 +12,11 @@ output "kubernetes_version" {
 
 output "workers_asg_name" {
   description = "Watch it with: aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names <this>"
-  value       = local.workers_asg_name
+  value       = aws_autoscaling_group.node["workers"].name
+}
+
+output "node_ami" {
+  value = "${data.aws_ami.eks_node.name} (${data.aws_ami.eks_node.id})"
 }
 
 output "update_kubeconfig" {

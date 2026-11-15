@@ -5,11 +5,13 @@
 # adds almost nothing to `make up`. Only the security group rule waits for the cluster, because it
 # needs the cluster's security group ID.
 #
-# use_elasticache = false falls back to the in-cluster Redis pod (if the playground blocks ElastiCache).
+# OFF by default: the KodeKloud playground explicitly denies elasticache:CreateReplicationGroup
+# (policy AWSDATAServicesWithDateCondtions). With it off, Ansible deploys a Redis pod instead.
+# Set -var use_elasticache=true in an account that allows it; nothing else changes.
 
 variable "use_elasticache" {
   type    = bool
-  default = true
+  default = false
 }
 
 variable "redis_engine" {

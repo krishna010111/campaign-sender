@@ -26,8 +26,9 @@
           - image_tag is defined and image_tag | length > 0
           - cluster_name is defined
           - region is defined
+          - workers_asg is defined and workers_asg | length > 0
           - stage is defined and (stage | int) in stages
-        fail_msg: "Pass -e stage=1..5 registry=... image_tag=... cluster_name=... region=... (or use make deploy STAGE=n)"
+        fail_msg: "Pass -e stage=1..5 registry=... image_tag=... cluster_name=... region=... workers_asg=... (or use make deploy STAGE=n)"
 
     - name: Stage
       ansible.builtin.debug:
@@ -49,35 +50,29 @@
         wait_condition: { type: Ready, status: "True" }
         wait_timeout: 600
 
-    # ---- 2. Worker node group size for this stage ---------------------------------------------
-    - name: Read the worker node group's scaling config
+    # ---- 2. Worker Auto Scaling group size for this stage ------------------------------------
+    - name: Read the worker ASG's size
       ansible.builtin.command:
         cmd: >-
-          aws eks describe-nodegroup --region {{ region }} --cluster-name {{ cluster_name }}
-          --nodegroup-name workers --query nodegroup.scalingConfig --output json
-      register: ng
+          aws autoscaling describe-auto-scaling-groups --region {{ region }}
+          --auto-scaling-group-names {{ workers_asg }}
+          --query 'AutoScalingGroups[0].{min: MinSize, desired: DesiredCapacity}' --output json
+      register: asg
       changed_when: false
 
-    - name: Pin or release the worker node group
+    - name: Pin or release the worker ASG
       vars:
-        current: "{{ ng.stdout | from_json }}"
+        current: "{{ asg.stdout | from_json }}"
         # Stages 1-3: exactly one worker node, nothing will change it.
-        # Stages 4-5: min 0; Cluster Autoscaler moves desired between 0 and max.
+        # Stages 4-5: min 0; scripts/node-scaler.sh moves desired between 0 and max.
         want_min: "{{ s.worker_nodes_min }}"
-        want_desired: "{{ 1 if (s.worker_nodes_min | int) == 1 else current.desiredSize }}"
+        want_desired: "{{ 1 if (s.worker_nodes_min | int) == 1 else current.desired }}"
       ansible.builtin.command:
         cmd: >-
-          aws eks update-nodegroup-config --region {{ region }} --cluster-name {{ cluster_name }}
-          --nodegroup-name workers
-          --scaling-config minSize={{ want_min }},maxSize={{ current.maxSize }},desiredSize={{ want_desired }}
-      when: (current.minSize | int) != (want_min | int) or (current.desiredSize | int) != (want_desired | int)
-      register: ng_update
-
-    - name: Wait for the node group update to finish
-      ansible.builtin.command:
-        cmd: aws eks wait nodegroup-active --region {{ region }} --cluster-name {{ cluster_name }} --nodegroup-name workers
-      when: ng_update is changed
-      changed_when: false
+          aws autoscaling update-auto-scaling-group --region {{ region }}
+          --auto-scaling-group-name {{ workers_asg }}
+          --min-size {{ want_min }} --desired-capacity {{ want_desired }}
+      when: (current.min | int) != (want_min | int) or (current.desired | int) != (want_desired | int)
 
     # ---- 3. Platform add-ons (installed in every stage) ---------------------------------------
     - name: Add Helm repos
@@ -122,31 +117,9 @@
             metricServer: "{{ small_resources }}"
             webhooks: "{{ small_resources }}"
 
-    # Cluster Autoscaler: scales worker NODES when pods are Pending. Only in stages 4-5.
-    - name: Install or remove Cluster Autoscaler
-      kubernetes.core.helm:
-        name: cluster-autoscaler
-        chart_ref: autoscaler/cluster-autoscaler
-        chart_version: "{{ cluster_autoscaler_chart_version }}"
-        release_namespace: cluster-autoscaler
-        create_namespace: true
-        state: "{{ 'present' if s.cluster_autoscaler else 'absent' }}"
-        wait: true
-        wait_timeout: 10m
-        values:
-          cloudProvider: aws
-          awsRegion: "{{ region }}"
-          autoDiscovery:
-            clusterName: "{{ cluster_name }}"   # finds ASGs tagged k8s.io/cluster-autoscaler/<name>
-          image:
-            tag: "{{ cluster_autoscaler_image_tag }}"
-          nodeSelector: { role: system }
-          resources: "{{ small_resources }}"
-          extraArgs:
-            scale-down-unneeded-time: "{{ scale_down_unneeded_time }}"
-            scale-down-delay-after-add: "{{ scale_down_unneeded_time }}"
-            expander: least-waste
-            v: 2   # log level: shows each scale-up / scale-down decision
+    # Cluster Autoscaler is NOT installed: in the KodeKloud playground its IAM permissions can't be
+    # granted (see scripts/node-scaler.sh). In a normal account it goes here, as a Helm release
+    # (autoscaler/cluster-autoscaler) with autoDiscovery.clusterName set.
 
     # ---- 4. The app -------------------------------------------------------------------------
     # Remove the scaler this stage does NOT use first, so HPA and KEDA never fight over replicas.
@@ -214,4 +187,5 @@
           - "STAGE {{ stage }}: {{ s.title }}  (docs/scaling-stages.md says what to look for)"
           - "make forward    # api on localhost:8080, provider on localhost:8081"
           - "make watch      # nodes + worker pods, live (second terminal)"
+          - "{{ 'make node-scaler  # REQUIRED in this stage: adds/removes worker nodes (own terminal)' if s.node_scaler else 'node-scaler not used in this stage (worker nodes pinned at 1)' }}"
           - "make reset-data && ID=$(scripts/send-campaign.sh 10000) && scripts/watch.sh $ID"

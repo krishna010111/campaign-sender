@@ -3,11 +3,6 @@
 
 keda_chart_version: "2.21.0"
 metrics_server_chart_version: "3.14.0"
-cluster_autoscaler_chart_version: "9.60.0"
-# Must match the cluster's Kubernetes minor version (infra/10-eks kubernetes_version = 1.36).
-cluster_autoscaler_image_tag: "v1.36.2"
-# How long a node must be unneeded before it is removed. Default 10m; 2m fits a 2-hour lab.
-scale_down_unneeded_time: "2m"
 
 # ECR Public's mirror of the Docker official image: no Docker Hub pull limits.
 redis_image: "public.ecr.aws/docker/library/redis:8.2-alpine"
@@ -26,7 +21,8 @@ small_resources:
 # see. docs/scaling-stages.md says what to run and what to look for.
 #
 #   worker_scaler       none | hpa | keda       what decides the number of worker PODS
-#   cluster_autoscaler  true | false            whether anything adds/removes worker NODES
+#   node_scaler         true | false            whether scripts/node-scaler.sh adds/removes worker
+#                                               NODES (our stand-in for Cluster Autoscaler)
 #   worker_nodes_min    1 = node group pinned at one node, 0 = autoscaler may go to zero
 #   worker_mode         naive | reliable        the worker code (see README)
 #   scale_down_window   seconds the scaler waits before removing pods (HPA stabilization)
@@ -35,35 +31,35 @@ stages:
   1:
     title: "Fixed size: 1 worker on 1 node"
     worker_scaler: none
-    cluster_autoscaler: false
+    node_scaler: false
     worker_nodes_min: 1
     worker_mode: naive
     scale_down_window: 300
   2:
     title: "HPA on CPU"
     worker_scaler: hpa
-    cluster_autoscaler: false
+    node_scaler: false
     worker_nodes_min: 1
     worker_mode: naive
     scale_down_window: 300
   3:
     title: "KEDA on queue length, but nodes are fixed"
     worker_scaler: keda
-    cluster_autoscaler: false
+    node_scaler: false
     worker_nodes_min: 1
     worker_mode: naive
     scale_down_window: 300
   4:
-    title: "Cluster Autoscaler added, scale-down tuned to 0 s to save money"
+    title: "Node scaler added, pod scale-down tuned to 0 s to save money"
     worker_scaler: keda
-    cluster_autoscaler: true
+    node_scaler: true
     worker_nodes_min: 0
     worker_mode: naive
     scale_down_window: 0
   5:
     title: "Fixed: reliable worker, graceful shutdown, sane scale-down"
     worker_scaler: keda
-    cluster_autoscaler: true
+    node_scaler: true
     worker_nodes_min: 0
     worker_mode: reliable
     scale_down_window: 60

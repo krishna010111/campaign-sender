@@ -15,9 +15,8 @@ while true; do
     echo
     kubectl -n workers get scaledobject,hpa 2>/dev/null
     echo
-    echo "--- last autoscaler decisions"
-    kubectl -n cluster-autoscaler logs deploy/cluster-autoscaler --since=3m 2>/dev/null \
-      | grep -E "Scale-up|scale-up|Scale-down|removing|ScaleDown|unremovable" | tail -4 | cut -c1-160
+    echo "--- last node-scaler decisions (make node-scaler)"
+    tail -4 .logs/node-scaler.log 2>/dev/null
     echo "--- why pending (if any)"
     kubectl -n workers get events --field-selector reason=FailedScheduling --sort-by=.lastTimestamp 2>/dev/null \
       | tail -2 | cut -c1-200
