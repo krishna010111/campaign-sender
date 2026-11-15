@@ -53,9 +53,15 @@ images:
 	@mkdir -p .logs && echo "$(TAG)" > .logs/image-tag
 	@for s in $(SERVICES); do echo "pushed $(REGISTRY)/$$s:$(TAG)"; done
 
+# create_eks_roles: see infra/10-eks/iam.tf. Decided here, not in Terraform, so it stays stable
+# across applies (once Terraform created the roles, it keeps owning them).
 eks:
 	$(TF) -chdir=infra/10-eks init -input=false -upgrade >/dev/null
-	$(TF) -chdir=infra/10-eks apply -input=false -auto-approve -var cluster_name=$(CLUSTER) -var region=$(REGION)
+	@if $(TF) -chdir=infra/10-eks state list 2>/dev/null | grep -q '^aws_iam_role.cluster'; then roles=true; \
+	elif aws iam get-role --role-name eksClusterRole >/dev/null 2>&1; then roles=false; \
+	else roles=true; fi; \
+	echo ">> create_eks_roles=$$roles"; \
+	$(TF) -chdir=infra/10-eks apply -input=false -auto-approve -var cluster_name=$(CLUSTER) -var region=$(REGION) -var create_eks_roles=$$roles
 
 up:
 	STAGE=$(STAGE) scripts/up.sh
@@ -84,7 +90,8 @@ reset-data:
 
 down: unforward
 	-helm uninstall cluster-autoscaler -n cluster-autoscaler
-	$(TF) -chdir=infra/10-eks destroy -input=false -auto-approve -var cluster_name=$(CLUSTER) -var region=$(REGION)
+	@roles=$$($(TF) -chdir=infra/10-eks state list 2>/dev/null | grep -q '^aws_iam_role.cluster' && echo true || echo false); \
+	$(TF) -chdir=infra/10-eks destroy -input=false -auto-approve -var cluster_name=$(CLUSTER) -var region=$(REGION) -var create_eks_roles=$$roles
 	$(TF) -chdir=infra/00-ecr destroy -input=false -auto-approve
 
 # A new lab is a new, empty AWS account: the old state describes resources that no longer exist.

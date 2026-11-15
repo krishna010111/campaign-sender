@@ -29,19 +29,10 @@ data "aws_subnets" "default" {
   }
 }
 
-# The playground does not let us create these roles; they already exist in every lab account.
-data "aws_iam_role" "cluster" {
-  name = "eksClusterRole"
-}
-
-data "aws_iam_role" "node" {
-  name = "AmazonEKSNodeRole"
-}
-
 resource "aws_eks_cluster" "this" {
   name     = var.cluster_name
   version  = var.kubernetes_version
-  role_arn = data.aws_iam_role.cluster.arn
+  role_arn = local.cluster_role_arn
 
   vpc_config {
     subnet_ids              = data.aws_subnets.default.ids
@@ -52,6 +43,9 @@ resource "aws_eks_cluster" "this" {
 
   # Access entries (the EKS API), not the old aws-auth ConfigMap. Whoever runs terraform apply
   # becomes cluster admin, which is what lets Ansible run kubectl/helm right after.
+  # Policies must be attached before EKS uses the role, or cluster creation fails / hangs.
+  depends_on = [aws_iam_role_policy_attachment.cluster]
+
   access_config {
     authentication_mode                         = "API"
     bootstrap_cluster_creator_admin_permissions = true
@@ -92,7 +86,7 @@ resource "aws_launch_template" "node" {
 resource "aws_eks_node_group" "system" {
   cluster_name    = aws_eks_cluster.this.name
   node_group_name = "system"
-  node_role_arn   = data.aws_iam_role.node.arn
+  node_role_arn   = local.node_role_arn
   subnet_ids      = data.aws_subnets.default.ids
   instance_types  = ["t3.medium"]
   ami_type        = "AL2023_x86_64_STANDARD"
@@ -109,12 +103,14 @@ resource "aws_eks_node_group" "system" {
   }
 
   labels = { role = "system" }
+
+  depends_on = [aws_iam_role_policy_attachment.node]
 }
 
 resource "aws_eks_node_group" "workers" {
   cluster_name    = aws_eks_cluster.this.name
   node_group_name = "workers"
-  node_role_arn   = data.aws_iam_role.node.arn
+  node_role_arn   = local.node_role_arn
   subnet_ids      = data.aws_subnets.default.ids
   instance_types  = ["t3.small"]
   ami_type        = "AL2023_x86_64_STANDARD"
@@ -133,6 +129,8 @@ resource "aws_eks_node_group" "workers" {
   }
 
   labels = { role = "workers" }
+
+  depends_on = [aws_iam_role_policy_attachment.node]
 
   taint {
     key    = "dedicated"
@@ -179,7 +177,7 @@ resource "aws_iam_role_policy" "cluster_autoscaler" {
   count = var.manage_autoscaler_iam ? 1 : 0
 
   name = "${var.cluster_name}-cluster-autoscaler"
-  role = data.aws_iam_role.node.name
+  role = local.node_role_ref
 
   policy = jsonencode({
     Version = "2012-10-17"

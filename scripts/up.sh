@@ -18,7 +18,9 @@ stamp "1/3 ECR repositories"
 make --no-print-directory ecr >.logs/ecr.log 2>&1 || { tail -20 .logs/ecr.log; exit 1; }
 
 stamp "2/3 EKS apply started in background (tail -f .logs/eks.log)"
-( make --no-print-directory eks >.logs/eks.log 2>&1; echo $? >.logs/eks.rc ) &
+# `|| rc=$?` matters: this subshell inherits `set -e`, and a bare failing `make` would end it
+# before the exit code is written.
+( rc=0; make --no-print-directory eks >.logs/eks.log 2>&1 || rc=$?; echo "$rc" >.logs/eks.rc ) &
 eks_pid=$!
 
 stamp "2/3 building and pushing images"
