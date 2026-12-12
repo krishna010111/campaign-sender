@@ -318,7 +318,7 @@ You saw: delivered ____/6000, duplicates ____, dedupedByKey ____.
 
 ---
 
-## Stage 6 (optional): the bottleneck isn't where you're scaling
+## Extra (optional): the bottleneck isn't where you're scaling
 
 In stage 5, 3 workers give ~40 msg/s, while 1 worker gave ~23. The provider allows 40/s, so the
 third worker and its **whole EC2 node** add only `429`s.

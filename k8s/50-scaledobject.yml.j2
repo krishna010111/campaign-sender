@@ -14,7 +14,7 @@ spec:
   scaleTargetRef:
     name: campaign-worker
   minReplicaCount: 0
-  maxReplicaCount: {{ worker_max_replicas }}
+  maxReplicaCount: {{ s.max_workers | default(worker_max_replicas) }}
   pollingInterval: 10   # seconds between queue checks
   cooldownPeriod: 60    # seconds of empty queue before going from 1 to 0 (default is 300)
   advanced:
