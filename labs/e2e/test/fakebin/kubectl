@@ -1,0 +1,9 @@
+#!/usr/bin/env python3
+import json, sys
+a = sys.argv[1:]
+if "exec" in a: print(json.dumps({"sent": 300, "duplicateDeliveries": 0, "rejected429": 0})); sys.exit()
+if a[:2] == ["get", "nodes"]: print(json.dumps({"items": [{"metadata": {"name": "ip-172-31-1-1.ec2.internal", "labels": {"role": "system", "node.kubernetes.io/instance-type": "t3.medium"}, "creationTimestamp": "2026-12-13T05:00:00Z"}, "status": {"conditions": [{"type": "Ready", "status": "True"}]}}]})); sys.exit()
+if a[:2] == ["get", "pods"]: print(json.dumps({"items": [
+  {"metadata": {"namespace": "campaign", "name": "api-abc", "creationTimestamp": "2026-12-13T05:01:00Z"}, "spec": {"nodeName": "ip-172-31-1-1.ec2.internal"}, "status": {"phase": "Running"}},
+  {"metadata": {"namespace": "workers", "name": "campaign-worker-x", "creationTimestamp": "2026-12-13T05:02:00Z"}, "spec": {}, "status": {"phase": "Pending"}},
+  {"metadata": {"namespace": "kube-system", "name": "coredns-1", "creationTimestamp": "2026-12-13T05:00:00Z"}, "spec": {"nodeName": "x"}, "status": {"phase": "Running"}}]})); sys.exit()

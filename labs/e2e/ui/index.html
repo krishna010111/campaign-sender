@@ -1,58 +1,106 @@
 <!doctype html>
 <!--
-  Campaign Sender login lab. A single page that logs in through Cognito's hosted UI with the
-  authorization code flow + PKCE, then calls the API through Kong. Built to be looked at in DevTools:
+  Campaign Sender lab console (served by labs/e2e/console.py). Four panels:
 
+  1 Users    admin actions through the console's local /admin API (lab AWS keys, localhost only)
+  2 Login    Cognito hosted UI, authorization code + PKCE; the ID and access tokens decoded
+  3 Tasks    campaigns, queue and status through Kong with the logged-in user's ACCESS token
+  4 Cluster  nodes and pods, refreshed from kubectl, to watch workers start and stop
+
+  Built to be looked at in DevTools:
   - Application > Cookies > https://<domain>.auth.us-east-1.amazoncognito.com : Cognito's own
     session cookie. It keeps you signed in AT COGNITO, so a second login skips the password.
   - Application > Local Storage > http://localhost:8080 : where this page puts the tokens in
     "localStorage (naive)" mode. Any script running on the page can read them ("Simulate XSS").
   - Application > Session Storage : the PKCE verifier and OAuth state, kept only for the redirect.
-  - Network : the /oauth2/token call (code -> tokens), then API calls carrying the access token.
+  - Network : /oauth2/token (code -> tokens), API calls with the access token, /admin calls with
+    the X-Lab-Console header.
 -->
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>Campaign Sender - login lab</title>
+  <title>Campaign Sender - lab console</title>
   <style>
-    body { font: 14px system-ui, sans-serif; margin: 24px; max-width: 980px; }
-    button, select { margin: 4px 6px 4px 0; padding: 6px 10px; }
-    pre { background: #f4f4f4; padding: 10px; overflow: auto; max-height: 280px; white-space: pre-wrap; word-break: break-all; }
+    body { font: 14px system-ui, sans-serif; margin: 24px; max-width: 1100px; }
+    section { border: 1px solid #ddd; border-radius: 8px; padding: 12px 16px; margin-bottom: 16px; }
+    h2 { margin: 0 0 8px; font-size: 17px; }
+    button, select, input { margin: 4px 6px 4px 0; padding: 5px 9px; font: inherit; }
+    table { border-collapse: collapse; width: 100%; margin-top: 6px; }
+    th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid #eee; font-size: 13px; }
+    pre { background: #f4f4f4; padding: 10px; overflow: auto; max-height: 260px; white-space: pre-wrap; word-break: break-all; }
     .row { display: flex; gap: 16px; }
     .row > div { flex: 1; min-width: 0; }
-    #where { padding: 8px; background: #fff7e0; }
+    .note { color: #555; font-size: 13px; }
+    #where, #newpw { padding: 8px; background: #fff7e0; }
+    #newpw { display: none; }
+    code { background: #f4f4f4; padding: 1px 4px; }
   </style>
   <script src="config.js"></script>
 </head>
 <body>
-  <h1>Campaign Sender: login lab</h1>
-  <p>
-    Store tokens in:
-    <select id="mode">
-      <option value="local">localStorage (naive)</option>
-      <option value="memory">memory only</option>
-    </select>
-    <button id="login">Log in with Cognito</button>
-    <button id="logout">Log out</button>
-  </p>
-  <p>
-    <button id="callAccess">GET /api/queue with the access token</button>
-    <button id="callId">GET /api/queue with the ID token</button>
-    <button id="create">POST /api/campaigns (300 recipients)</button>
-    <button id="refresh">Refresh tokens</button>
-    <button id="steal">Simulate XSS: read storage</button>
-  </p>
-  <p id="where">Not logged in.</p>
-  <div class="row">
-    <div><h3>ID token: who you are (for this page)</h3><pre id="idc">-</pre></div>
-    <div><h3>Access token: what you may call (for the API)</h3><pre id="atc">-</pre></div>
-  </div>
+  <h1>Campaign Sender: lab console</h1>
+
+  <section id="users">
+    <h2>1. Users (admin)</h2>
+    <p class="note">Runs <code>aws cognito-idp admin-*</code> in your toolbox with the lab's keys. Real admins would log in like everyone else and call a backend with its own role.</p>
+    <input id="newUser" placeholder="username, e.g. alice" size="18">
+    <select id="newTenant"><option value="acme">tenant acme</option><option value="globex">tenant globex</option></select>
+    <button id="createUser">Create user</button>
+    <button id="reloadUsers">Reload</button>
+    <div id="newpw"></div>
+    <table><thead><tr><th>User</th><th>Tenant</th><th>Status</th><th>Created</th><th>Actions</th></tr></thead><tbody id="userRows"></tbody></table>
+  </section>
+
+  <section id="login-section">
+    <h2>2. Log in and look at the tokens</h2>
+    <p>
+      Store tokens in:
+      <select id="mode">
+        <option value="local">localStorage (naive)</option>
+        <option value="memory">memory only</option>
+      </select>
+      <button id="login">Log in with Cognito</button>
+      <button id="logout">Log out</button>
+      <button id="refresh">Refresh tokens</button>
+      <button id="steal">Simulate XSS: read storage</button>
+    </p>
+    <p id="where">Not logged in.</p>
+    <div class="row">
+      <div><h3>ID token: who you are (for this page)</h3><pre id="idc">-</pre></div>
+      <div><h3>Access token: what you may call (for the API)</h3><pre id="atc">-</pre></div>
+    </div>
+  </section>
+
+  <section id="tasks">
+    <h2>3. Tasks through Kong</h2>
+    <p>
+      <input id="msg" value="Flash sale: 20% off until midnight" size="34">
+      <input id="size" type="number" value="1000" min="1" max="100000" style="width:90px"> recipients
+      <button id="create">Create campaign</button>
+      <button id="queue">Queue depth</button>
+      <button id="callId">Call the API with the ID token</button>
+      <button id="provider">Provider stats</button>
+    </p>
+    <p class="note">Kong allows 30 requests a minute for the whole user pool. Status refreshes every 10 s, only for campaigns still running.</p>
+    <table><thead><tr><th>Campaign</th><th>State</th><th>Delivered</th><th>Failed</th><th>Total</th><th>Created</th></tr></thead><tbody id="campaignRows"></tbody></table>
+  </section>
+
+  <section id="cluster">
+    <h2>4. Cluster</h2>
+    <p><button id="reloadCluster">Refresh</button> <label><input type="checkbox" id="autoCluster"> every 5 s</label></p>
+    <div class="row">
+      <div><h3>Nodes</h3><table><thead><tr><th>Node</th><th>Group</th><th>Type</th><th>Ready</th></tr></thead><tbody id="nodeRows"></tbody></table></div>
+      <div><h3>Pods</h3><table><thead><tr><th>Namespace</th><th>Pod</th><th>Phase</th><th>Node</th></tr></thead><tbody id="podRows"></tbody></table></div>
+    </div>
+  </section>
+
   <h3>Log (newest first)</h3>
   <pre id="log"></pre>
 
 <script>
 const C = window.CFG;
-let tokens = null;   // {id_token, access_token, refresh_token, expires_in, token_type}
+let tokens = null;          // {id_token, access_token, refresh_token, expires_in, token_type}
+const campaigns = [];       // campaigns created from this page: {id, state, delivered, failed, total, createdAt}
 
 const $ = id => document.getElementById(id);
 const log = msg => { $('log').textContent = `${new Date().toLocaleTimeString()}  ${msg}\n` + $('log').textContent; };
@@ -63,7 +111,82 @@ const claims = jwt => {
   const part = jwt.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
   return JSON.parse(atob(part + '='.repeat((4 - part.length % 4) % 4)));
 };
+// Build table cells with textContent only: names and messages come from users, never as HTML.
+const cell = (tr, content) => {
+  const td = document.createElement('td');
+  if (content instanceof Node) td.append(content); else td.textContent = content ?? '';
+  tr.append(td);
+};
+const button = (label, onclick) => { const b = document.createElement('button'); b.textContent = label; b.onclick = onclick; return b; };
+const short = iso => iso ? new Date(iso).toLocaleTimeString() : '';
 
+// ---------------------------------------------------------------- 1. Users (local admin API)
+async function admin(method, path, body) {
+  const r = await fetch('/admin' + path, {
+    method,
+    headers: { 'X-Lab-Console': '1', ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+  return j;
+}
+
+function showPassword(user, password, verb) {
+  const box = $('newpw');
+  box.replaceChildren();
+  box.append(`${verb} ${user}. Password (shown once, also saved to .logs/pw-${user}): `);
+  const code = document.createElement('code'); code.textContent = password; box.append(code, ' ');
+  box.append(button('Copy', () => navigator.clipboard.writeText(password).then(() => log('password copied'))));
+  box.append(' Log in with it in panel 2; Cognito will ask you to set up Google Authenticator.');
+  box.style.display = 'block';
+}
+
+async function loadUsers() {
+  try {
+    const { users } = await admin('GET', '/users');
+    const rows = users.map(u => {
+      const tr = document.createElement('tr');
+      cell(tr, u.username);
+      cell(tr, u.tenants.join(', ') || '(none: no access)');
+      cell(tr, u.status);
+      cell(tr, short(u.created));
+      const actions = document.createElement('span');
+      actions.append(
+        button('Reset password', async () => {
+          try { const r = await admin('POST', `/users/${u.username}/reset`); showPassword(u.username, r.password, 'New password for'); }
+          catch (e) { log(`reset failed: ${e.message}`); }
+        }),
+        button('Sign out everywhere', async () => {
+          try {
+            await admin('POST', `/users/${u.username}/signout`);
+            log(`${u.username}: refresh tokens revoked. Access tokens already issued still work at Kong until they expire. Try "Queue depth" if you are logged in as ${u.username}.`);
+          } catch (e) { log(`sign-out failed: ${e.message}`); }
+        }),
+        button('Delete', async () => {
+          if (!confirm(`Delete ${u.username}?`)) return;
+          try { await admin('DELETE', `/users/${u.username}`); log(`${u.username} deleted`); loadUsers(); }
+          catch (e) { log(`delete failed: ${e.message}`); }
+        })
+      );
+      cell(tr, actions);
+      return tr;
+    });
+    $('userRows').replaceChildren(...rows);
+  } catch (e) { log(`could not list users: ${e.message}`); }
+}
+
+async function createUser() {
+  const username = $('newUser').value.trim().toLowerCase();
+  try {
+    const r = await admin('POST', '/users', { username, tenant: $('newTenant').value });
+    showPassword(r.username, r.password, r.existed ? `${r.username} already existed; new password and tenant ${r.tenant} for` : `Created (tenant ${r.tenant})`);
+    log(`user ${r.username} ${r.existed ? 'updated' : 'created'} in tenant-${r.tenant}`);
+    loadUsers();
+  } catch (e) { log(`create failed: ${e.message}`); }
+}
+
+// ---------------------------------------------------------------- 2. Login and tokens
 function show() {
   $('mode').value = mode();
   if (!tokens) {
@@ -71,11 +194,12 @@ function show() {
     $('where').textContent = 'Not logged in.';
     return;
   }
-  $('idc').textContent = JSON.stringify(claims(tokens.id_token), null, 2);
+  const id = claims(tokens.id_token);
+  $('idc').textContent = JSON.stringify(id, null, 2);
   $('atc').textContent = JSON.stringify(claims(tokens.access_token), null, 2);
-  $('where').textContent = mode() === 'local'
+  $('where').textContent = `Logged in as ${id['cognito:username']}. ` + (mode() === 'local'
     ? 'Tokens are in localStorage: DevTools > Application > Local Storage > http://localhost:8080 > "tokens". They survive a reload, and any script on this page can read them.'
-    : 'Tokens live only in a JavaScript variable, in no storage at all. A reload drops them; logging in again is quick because Cognito\'s cookie remembers you.';
+    : 'Tokens live only in a JavaScript variable, in no storage at all. A reload drops them; logging in again is quick because Cognito\'s cookie remembers you.');
 }
 
 function save(t) {
@@ -85,8 +209,8 @@ function save(t) {
   show();
 }
 
-// Step 1: send the browser to Cognito's hosted UI. PKCE: we keep a random verifier and send only
-// its SHA-256 hash, so a stolen authorization code is useless without the verifier.
+// Send the browser to Cognito's hosted UI. PKCE: keep a random verifier, send only its SHA-256
+// hash, so a stolen authorization code is useless without the verifier.
 async function login() {
   sessionStorage.setItem('mode', $('mode').value);
   const verifier = b64url(crypto.getRandomValues(new Uint8Array(48)));
@@ -112,7 +236,7 @@ async function tokenRequest(params) {
   return body;
 }
 
-// Step 2: Cognito redirects back with ?code=...; exchange it (plus the verifier) for tokens.
+// Cognito redirects back with ?code=...; exchange it (plus the verifier) for tokens.
 async function handleRedirect() {
   const p = new URLSearchParams(location.search);
   if (p.get('error')) {   // e.g. a callback URL or scope the app client doesn't allow
@@ -138,31 +262,13 @@ async function handleRedirect() {
   return true;
 }
 
-async function call(method, path, which, body) {
-  if (!tokens) return log('log in first');
-  let status, text;
-  try {
-    const r = await fetch(C.apiBase + path, {
-      method,
-      headers: { Authorization: `Bearer ${tokens[which]}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
-      body: body ? JSON.stringify(body) : undefined
-    });
-    status = r.status;
-    text = await r.text();
-  } catch (e) {
-    status = 'network error';
-    text = `${e.message} (no CORS headers on the response, or the load balancer isn't reachable yet)`;
-  }
-  log(`${method} ${path} with ${which}: ${status} ${text}`);
-}
-
 async function refresh() {
   if (!tokens) return log('log in first');
   try {
     const t = await tokenRequest({ grant_type: 'refresh_token', client_id: C.clientId, refresh_token: tokens.refresh_token });
     save({ ...tokens, ...t });   // the response has new ID and access tokens, but no new refresh token
     log('refreshed: new access token without asking for the password or MFA');
-  } catch (e) { log(`refresh failed: ${e.message}`); }
+  } catch (e) { log(`refresh failed (after "Sign out everywhere" this is expected): ${e.message}`); }
 }
 
 function steal() {
@@ -177,14 +283,85 @@ function logout() {
   location.assign(`${C.authDomain}/logout?` + new URLSearchParams({ client_id: C.clientId, logout_uri: C.redirectUri }));
 }
 
+// ---------------------------------------------------------------- 3. Tasks through Kong
+async function api(method, path, which = 'access_token', body) {
+  if (!tokens) { log('log in first (panel 2)'); return null; }
+  try {
+    const r = await fetch(C.apiBase + path, {
+      method,
+      headers: { Authorization: `Bearer ${tokens[which]}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined
+    });
+    const text = await r.text();
+    let json = null; try { json = JSON.parse(text); } catch (_) { /* not JSON */ }
+    if (!r.ok) log(`${method} ${path} with the ${which.replace('_', ' ')}: ${r.status} ${text}`);
+    return { status: r.status, json, text };
+  } catch (e) {
+    log(`${method} ${path}: network error: ${e.message} (no CORS headers on the response, or the load balancer isn't reachable yet)`);
+    return null;
+  }
+}
+
+function renderCampaigns() {
+  $('campaignRows').replaceChildren(...campaigns.map(c => {
+    const tr = document.createElement('tr');
+    [c.id, c.state, c.delivered, c.failed, c.total, short(c.createdAt)].forEach(v => cell(tr, String(v ?? '')));
+    return tr;
+  }));
+}
+
+async function createCampaign() {
+  const r = await api('POST', '/campaigns', 'access_token', { message: $('msg').value, audienceSize: Number($('size').value) });
+  if (r && r.status === 202 && r.json) {
+    campaigns.unshift(r.json);
+    renderCampaigns();
+    log(`campaign ${r.json.id} accepted: ${r.json.total} recipients in ${r.json.batches} batches. Watch the workers start in panel 4.`);
+  }
+}
+
+async function pollCampaigns() {
+  if (!tokens) return;
+  for (const c of campaigns.filter(c => c.state !== 'COMPLETED').slice(0, 2)) {   // stay under Kong's limit
+    const r = await api('GET', `/campaigns/${c.id}`);
+    if (r && r.status === 200 && r.json) Object.assign(c, r.json);
+  }
+  renderCampaigns();
+}
+
+// ---------------------------------------------------------------- 4. Cluster
+async function loadCluster() {
+  try {
+    const { nodes, pods } = await admin('GET', '/cluster');
+    $('nodeRows').replaceChildren(...nodes.map(n => {
+      const tr = document.createElement('tr');
+      [n.name, n.role, n.type, n.ready].forEach(v => cell(tr, v));
+      return tr;
+    }));
+    $('podRows').replaceChildren(...pods.map(p => {
+      const tr = document.createElement('tr');
+      [p.namespace, p.name, p.phase, p.node.split('.')[0]].forEach(v => cell(tr, v));
+      return tr;
+    }));
+  } catch (e) { log(`cluster view failed: ${e.message}`); }
+}
+
+// ---------------------------------------------------------------- wiring
+$('createUser').onclick = createUser;
+$('reloadUsers').onclick = loadUsers;
 $('login').onclick = login;
 $('logout').onclick = logout;
-$('callAccess').onclick = () => call('GET', '/queue', 'access_token');
-$('callId').onclick = () => call('GET', '/queue', 'id_token');
-$('create').onclick = () => call('POST', '/campaigns', 'access_token', { message: 'sent from the login lab', audienceSize: 300 });
 $('refresh').onclick = refresh;
 $('steal').onclick = steal;
 $('mode').onchange = () => { sessionStorage.setItem('mode', $('mode').value); if (tokens) save(tokens); };
+$('create').onclick = createCampaign;
+$('queue').onclick = async () => { const r = await api('GET', '/queue'); if (r && r.status === 200) log(`queue: ${r.text}`); };
+$('callId').onclick = async () => { const r = await api('GET', '/queue', 'id_token'); if (r && r.status === 200) log('the ID token was accepted?! check the jwt plugin'); };
+$('provider').onclick = async () => {
+  try { log(`provider: ${JSON.stringify(await admin('GET', '/provider'))}`); } catch (e) { log(`provider stats failed: ${e.message}`); }
+};
+$('reloadCluster').onclick = loadCluster;
+setInterval(pollCampaigns, 10000);
+setInterval(() => { if ($('autoCluster').checked) loadCluster(); }, 5000);
 
 (async () => {
   if (!C) { log('config.js missing: run labs/e2e/ui.sh'); return; }
@@ -196,6 +373,8 @@ $('mode').onchange = () => { sessionStorage.setItem('mode', $('mode').value); if
     }
   } catch (e) { log(`error: ${e.message}`); }
   show();
+  loadUsers();
+  loadCluster();
 })();
 </script>
 </body>

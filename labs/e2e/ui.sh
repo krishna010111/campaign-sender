@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Serves the login page on http://localhost:8080 (published from the toolbox to your Mac).
-# Writes labs/e2e/ui/config.js from Terraform outputs and the Kong load balancer first.
+# Starts the lab console on http://localhost:8080 (published from the toolbox to your Mac): the
+# browser page plus its local admin API (labs/e2e/console.py). Writes labs/e2e/ui/config.js from
+# Terraform outputs and the Kong load balancer first.
 # Stop with Ctrl-C. Don't run `make forward` at the same time: it also wants port 8080.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -16,5 +17,4 @@ window.CFG = {
 };
 JS
 make --no-print-directory unforward >/dev/null 2>&1 || true
-echo "open http://localhost:8080 on your Mac"
-exec python3 -m http.server 8080 --bind 0.0.0.0 --directory labs/e2e/ui
+TF="$TF" exec python3 labs/e2e/console.py
