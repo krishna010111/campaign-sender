@@ -24,15 +24,15 @@ jobs:
       AWS_REGION: us-east-1
       CLUSTER: campaign
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "21"
           cache: maven
 
-      - uses: aws-actions/configure-aws-credentials@v4
+      - uses: aws-actions/configure-aws-credentials@v5
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
@@ -47,6 +47,7 @@ jobs:
             -Dimage.registry="$REGISTRY" -Dimage.tag="$TAG" \
             -Djib.to.auth.username=AWS -Djib.to.auth.password="$(aws ecr get-login-password)"
 
+      # Note: the next `make deploy` puts back the tag of the last `make images` (.logs/image-tag).
       - name: Roll out to EKS
         run: |
           aws eks update-kubeconfig --name "$CLUSTER"

@@ -26,8 +26,9 @@ verdict "iam:CreateRole (name campaign-probe-role)" "$out" $rc
 [[ $rc -eq 0 ]] && aws iam delete-role --role-name campaign-probe-role >/dev/null 2>&1
 
 # 2. Create an IAM OIDC identity provider (what IRSA needs: it lets STS trust the cluster's tokens)
+# A dummy thumbprint, so IAM doesn't try (and fail) to fetch a certificate from the fake host.
 out=$(aws iam create-open-id-connect-provider --url https://oidc.probe.invalid/id/PROBE \
-  --client-id-list sts.amazonaws.com 2>&1); rc=$?
+  --client-id-list sts.amazonaws.com --thumbprint-list 0000000000000000000000000000000000000000 2>&1); rc=$?
 verdict "iam:CreateOpenIDConnectProvider" "$out" $rc
 [[ $rc -eq 0 ]] && aws iam delete-open-id-connect-provider \
   --open-id-connect-provider-arn "arn:aws:iam::${ACCOUNT}:oidc-provider/oidc.probe.invalid/id/PROBE" >/dev/null 2>&1

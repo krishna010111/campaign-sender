@@ -52,6 +52,9 @@ data "aws_eks_cluster" "this" {
   name = var.cluster_name
 }
 
+# infra/20-lab30 tags the same subnets. Both states then own the tag: destroying either layer
+# removes it, and the next LoadBalancer Service may land in untagged subnets. Re-apply this layer
+# after destroying 20-lab30 (the lab account is wiped anyway, so usually nobody destroys).
 resource "aws_ec2_tag" "elb" {
   for_each    = toset(data.aws_eks_cluster.this.vpc_config[0].subnet_ids)
   resource_id = each.value

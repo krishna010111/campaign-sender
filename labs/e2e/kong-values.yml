@@ -9,6 +9,9 @@ image:
 
 env:
   database: "off"
+  # One nginx worker. The default ("auto") starts one per node CPU, each with its own memory,
+  # which buys nothing under a 150m CPU limit and eats into the 300Mi below.
+  nginx_worker_processes: "1"
 
 # The proxy Service becomes an AWS Network Load Balancer, created by EKS's cloud controller with
 # the cluster role (no AWS Load Balancer Controller needed).

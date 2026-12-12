@@ -115,6 +115,11 @@ async function tokenRequest(params) {
 // Step 2: Cognito redirects back with ?code=...; exchange it (plus the verifier) for tokens.
 async function handleRedirect() {
   const p = new URLSearchParams(location.search);
+  if (p.get('error')) {   // e.g. a callback URL or scope the app client doesn't allow
+    history.replaceState({}, '', C.redirectUri);
+    log(`Cognito refused the login: ${p.get('error')} ${p.get('error_description') || ''}`);
+    return true;
+  }
   const code = p.get('code');
   if (!code) return false;
   history.replaceState({}, '', C.redirectUri);   // remove the code from the address bar

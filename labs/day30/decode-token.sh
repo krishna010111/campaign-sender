@@ -23,4 +23,5 @@ url=$(base64 -d <<<"$b64")
 echo "decoded URL  : ${url%%\?*}"
 echo "query params :"
 tr '&' '\n' <<<"${url#*\?}" | sed 's/^/  /' \
-  | sed -E 's/(X-Amz-Signature=).*/\1<signature, 64 hex chars>/; s/(X-Amz-Credential=)([A-Z0-9]{4})[A-Z0-9]+/\1\2.../'
+  | sed -E 's/(X-Amz-Signature=).*/\1<signature, 64 hex chars>/; s/(X-Amz-Credential=)([A-Z0-9]{4})[A-Z0-9]+/\1\2.../' \
+  | sed -E 's/(X-Amz-Security-Token=)(.{12}).*/\1\2...<session token, present when signed as a role>/'

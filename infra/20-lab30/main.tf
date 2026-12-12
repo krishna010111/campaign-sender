@@ -123,6 +123,7 @@ resource "aws_iam_role" "irsa" {
 
 # ---- Subnets a load balancer may use ----------------------------------------------------------
 
+# infra/35-edge manages the same tags; see the note there before destroying either layer.
 resource "aws_ec2_tag" "elb" {
   for_each    = toset(data.aws_eks_cluster.this.vpc_config[0].subnet_ids)
   resource_id = each.value
