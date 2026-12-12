@@ -1,0 +1,25 @@
+# Task 3, naive way: an ordinary pod with the AWS CLI and NO AWS identity of its own.
+# It asks the instance metadata service (169.254.169.254) for credentials, and gets the NODE
+# role's. Any pod on the node can do this unless IMDS is blocked for pods.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: thief
+  namespace: lab30
+spec:
+  nodeSelector: { role: system }
+  automountServiceAccountToken: false
+  containers:
+    - name: cli
+      image: public.ecr.aws/aws-cli/aws-cli:2.43.7
+      command: ["sleep", "7200"]
+      env:
+        - name: AWS_REGION
+          value: us-east-1
+        - name: AWS_METADATA_SERVICE_TIMEOUT   # fail in ~2 s instead of hanging when IMDS is blocked
+          value: "2"
+        - name: AWS_METADATA_SERVICE_NUM_ATTEMPTS
+          value: "1"
+      resources:
+        requests: { cpu: 10m, memory: 64Mi }
+        limits: { cpu: 250m, memory: 256Mi }

@@ -1,0 +1,38 @@
+# Task 4, right way: a Service of type LoadBalancer. EKS's cloud controller (running in the control
+# plane, with the CLUSTER role's permissions) creates an AWS load balancer for it in the subnets
+# tagged kubernetes.io/role/elb, and registers the nodes behind it.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: lab30
+spec:
+  replicas: 1
+  strategy: { type: Recreate }   # a rolling update would need a 4th pod in this namespace
+  selector:
+    matchLabels: { app: web }
+  template:
+    metadata:
+      labels: { app: web }
+    spec:
+      nodeSelector: { role: system }
+      containers:
+        - name: nginx
+          image: public.ecr.aws/nginx/nginx:1.31-alpine
+          ports:
+            - containerPort: 80
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { cpu: 100m, memory: 64Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+  namespace: lab30
+spec:
+  type: LoadBalancer
+  selector: { app: web }
+  ports:
+    - port: 80
+      targetPort: 80

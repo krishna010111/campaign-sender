@@ -1,0 +1,5 @@
+# Everything for Day 30 lives here: at most 3 pods (thief, whoami, web), the playground's cap.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: lab30

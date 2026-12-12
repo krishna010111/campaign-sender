@@ -1,0 +1,15 @@
+# Task 2: what members of group "lab-readers" may do. The EKS access entry (infra/20-lab30) puts
+# the campaign-reader IAM role into this group; this binding gives the group the built-in
+# ClusterRole "view": read most objects in every namespace, but not Secrets, and change nothing.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: lab-readers-view
+subjects:
+  - kind: Group
+    name: lab-readers
+    apiGroup: rbac.authorization.k8s.io
+roleRef:
+  kind: ClusterRole
+  name: view
+  apiGroup: rbac.authorization.k8s.io

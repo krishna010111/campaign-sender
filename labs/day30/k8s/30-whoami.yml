@@ -1,0 +1,49 @@
+# Task 3, right way: a pod with its OWN AWS identity (IRSA).
+# The annotation makes EKS's pod identity webhook inject AWS_ROLE_ARN, AWS_WEB_IDENTITY_TOKEN_FILE
+# and a projected service-account token (audience sts.amazonaws.com) into the pod. The AWS CLI then
+# calls sts:AssumeRoleWithWebIdentity with that token: no IMDS, no node role.
+# A second, hand-made token at /var/run/lab30/token lets you make that STS call yourself, which also
+# works for seeing the error when the OIDC provider is missing. Replace IRSA_ROLE_ARN before applying
+# (the commands in the Day 30 doc do it with sed).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: whoami
+  namespace: lab30
+  annotations:
+    eks.amazonaws.com/role-arn: IRSA_ROLE_ARN
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: whoami
+  namespace: lab30
+spec:
+  serviceAccountName: whoami
+  nodeSelector: { role: system }
+  containers:
+    - name: cli
+      image: public.ecr.aws/aws-cli/aws-cli:2.43.7
+      command: ["sleep", "7200"]
+      env:
+        - name: AWS_REGION
+          value: us-east-1
+        - name: AWS_METADATA_SERVICE_TIMEOUT
+          value: "2"
+        - name: AWS_METADATA_SERVICE_NUM_ATTEMPTS
+          value: "1"
+      volumeMounts:
+        - name: sts-token
+          mountPath: /var/run/lab30
+          readOnly: true
+      resources:
+        requests: { cpu: 10m, memory: 64Mi }
+        limits: { cpu: 250m, memory: 256Mi }
+  volumes:
+    - name: sts-token
+      projected:
+        sources:
+          - serviceAccountToken:
+              path: token
+              audience: sts.amazonaws.com
+              expirationSeconds: 3600
