@@ -1,0 +1,61 @@
+# Continuous deployment of campaign-api to the lab's EKS cluster, the way a production pipeline does
+# it: build -> push an immutable image (tagged with the commit) -> roll the Deployment -> wait until
+# it's healthy. Runs on pushes to last-lab that touch campaign-api, or by hand (Actions > Run).
+#
+# Lab credentials: the lab's access keys as repo secrets AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY.
+# Set them each lab from your Mac:  gh secret set -f lab.env
+# (Production would use GitHub's OIDC token + an IAM role instead of stored keys: no secret to leak.)
+name: deploy-api
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [last-lab]
+    paths: ["campaign-api/**"]
+
+concurrency:
+  group: deploy-api      # never two rollouts at once
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      AWS_REGION: us-east-1
+      CLUSTER: campaign
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: us-east-1
+
+      - name: Test, build and push the image (Jib)
+        run: |
+          REGISTRY=$(aws sts get-caller-identity --query Account --output text).dkr.ecr.$AWS_REGION.amazonaws.com
+          TAG=${GITHUB_SHA::7}
+          echo "IMAGE=$REGISTRY/campaign-api:$TAG" >> "$GITHUB_ENV"
+          mvn -B -q -pl campaign-api -am verify jib:build \
+            -Dimage.registry="$REGISTRY" -Dimage.tag="$TAG" \
+            -Djib.to.auth.username=AWS -Djib.to.auth.password="$(aws ecr get-login-password)"
+
+      - name: Roll out to EKS
+        run: |
+          aws eks update-kubeconfig --name "$CLUSTER"
+          kubectl -n campaign set image deployment/api api="$IMAGE"
+          kubectl -n campaign annotate deployment/api kubernetes.io/change-cause="deploy-api ${GITHUB_SHA::7} by ${GITHUB_ACTOR}" --overwrite
+          kubectl -n campaign rollout status deployment/api --timeout=6m
+
+      - name: Show what's running
+        if: always()
+        run: |
+          kubectl -n campaign get pods -l app=api -o wide || true
+          kubectl -n campaign rollout history deployment/api || true

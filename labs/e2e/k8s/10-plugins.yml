@@ -1,0 +1,41 @@
+# Kong plugins for the campaign API, attached to the Ingress by name (konghq.com/plugins).
+#
+#   cors          lets the login page (http://localhost:8080) call the API from the browser.
+#                 Runs before jwt (higher priority), so preflight OPTIONS requests need no token.
+#   cognito-jwt   rejects requests without a valid, unexpired token signed by our Cognito pool.
+#                 Kong finds the key by the token's "iss" claim (key_claim_name), which must match
+#                 the "key" of a JWT credential on some consumer (labs/e2e/jwks-to-consumer.py).
+#   rate-limit    30 requests a minute. Every Cognito user maps to the same Kong consumer here,
+#                 so this is a limit for the whole pool, not per user (see the Day 30 doc).
+apiVersion: configuration.konghq.com/v1
+kind: KongPlugin
+metadata:
+  name: cors
+  namespace: campaign
+plugin: cors
+config:
+  origins: ["http://localhost:8080"]
+  methods: ["GET", "POST", "OPTIONS"]
+  headers: ["Authorization", "Content-Type"]
+  max_age: 600
+---
+apiVersion: configuration.konghq.com/v1
+kind: KongPlugin
+metadata:
+  name: cognito-jwt
+  namespace: campaign
+plugin: jwt
+config:
+  key_claim_name: iss
+  claims_to_verify: ["exp"]
+  run_on_preflight: false
+---
+apiVersion: configuration.konghq.com/v1
+kind: KongPlugin
+metadata:
+  name: rate-limit
+  namespace: campaign
+plugin: rate-limiting
+config:
+  minute: 30
+  policy: local

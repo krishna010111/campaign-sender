@@ -11,3 +11,4 @@ target/
 .terraform.lock.hcl
 .kube/
 lab.env
+labs/e2e/ui/config.js

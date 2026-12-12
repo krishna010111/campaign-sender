@@ -1,0 +1,22 @@
+# One public entry point: the NLB in front of Kong. Kong routes /api/* to campaign-api, strips the
+# /api prefix (so /api/campaigns reaches the app as /campaigns) and runs the three plugins first.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: campaign-api
+  namespace: campaign
+  annotations:
+    konghq.com/strip-path: "true"
+    konghq.com/plugins: cors,cognito-jwt,rate-limit
+spec:
+  ingressClassName: kong
+  rules:
+    - http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: api
+                port:
+                  number: 8080

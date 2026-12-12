@@ -32,7 +32,7 @@ REDIS_HOST   = $(shell $(TF) -chdir=infra/10-eks output -json 2>/dev/null | jq -
 export AWS_REGION := $(REGION)
 export ANSIBLE_CONFIG := $(CURDIR)/ansible/ansible.cfg
 
-.PHONY: check ecr images eks up deploy forward unforward watch node-scaler reset-data down reset
+.PHONY: check ecr images eks up deploy forward unforward watch node-scaler reset-data down reset auth edge ui smoke
 
 check:
 	@aws sts get-caller-identity --query '[Account,Arn]' --output text 2>/dev/null \
@@ -100,6 +100,20 @@ down: unforward
 	@roles=$$($(TF) -chdir=infra/10-eks state list 2>/dev/null | grep -q '^aws_iam_role.cluster' && echo true || echo false); \
 	$(TF) -chdir=infra/10-eks destroy -input=false -auto-approve -var cluster_name=$(CLUSTER) -var region=$(REGION) -var create_eks_roles=$$roles
 	$(TF) -chdir=infra/00-ecr destroy -input=false -auto-approve
+
+# ---- End-to-end lab (Day 30): Cognito, Kong ingress + NLB, Route 53 -------------------------
+auth:
+	$(TF) -chdir=infra/30-auth init -input=false -upgrade >/dev/null
+	$(TF) -chdir=infra/30-auth apply -input=false -auto-approve
+
+edge:
+	TF=$(TF) labs/e2e/edge.sh $(or $(LOGIN_USER),bob)
+
+ui:
+	TF=$(TF) labs/e2e/ui.sh
+
+smoke:
+	TF=$(TF) labs/e2e/smoke.sh $(or $(LOGIN_USER),bob)
 
 # A new lab is a new, empty AWS account: the old state describes resources that no longer exist.
 reset:

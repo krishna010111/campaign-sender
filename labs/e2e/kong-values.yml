@@ -1,0 +1,39 @@
+# Helm values for kong/kong 3.4.1: Kong Gateway OSS in DB-less mode, run by the Kong Ingress
+# Controller (KIC) in the same pod. KIC watches Ingress, KongPlugin and KongConsumer objects and
+# turns them into Kong configuration; there is no database and no admin API exposed.
+#
+#   helm upgrade --install kong kong/kong --version 3.4.1 -n kong --create-namespace -f labs/e2e/kong-values.yml
+image:
+  repository: kong
+  tag: "3.9.5"
+
+env:
+  database: "off"
+
+# The proxy Service becomes an AWS Network Load Balancer, created by EKS's cloud controller with
+# the cluster role (no AWS Load Balancer Controller needed).
+proxy:
+  type: LoadBalancer
+  annotations:
+    service.beta.kubernetes.io/aws-load-balancer-type: nlb
+  tls:
+    enabled: false   # plain HTTP for the lab: no domain, no certificate
+
+ingressController:
+  enabled: true
+  ingressClass: kong
+  image:
+    repository: kong/kubernetes-ingress-controller
+    tag: "3.5.15"
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { cpu: 100m, memory: 200Mi }
+
+# Playground: <= 256m CPU and 512 Mi per pod, so proxy + controller together stay under that.
+resources:
+  requests: { cpu: 100m, memory: 256Mi }
+  limits: { cpu: 150m, memory: 300Mi }
+
+replicaCount: 1
+nodeSelector:
+  role: system

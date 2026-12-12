@@ -1,0 +1,197 @@
+<!doctype html>
+<!--
+  Campaign Sender login lab. A single page that logs in through Cognito's hosted UI with the
+  authorization code flow + PKCE, then calls the API through Kong. Built to be looked at in DevTools:
+
+  - Application > Cookies > https://<domain>.auth.us-east-1.amazoncognito.com : Cognito's own
+    session cookie. It keeps you signed in AT COGNITO, so a second login skips the password.
+  - Application > Local Storage > http://localhost:8080 : where this page puts the tokens in
+    "localStorage (naive)" mode. Any script running on the page can read them ("Simulate XSS").
+  - Application > Session Storage : the PKCE verifier and OAuth state, kept only for the redirect.
+  - Network : the /oauth2/token call (code -> tokens), then API calls carrying the access token.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Campaign Sender - login lab</title>
+  <style>
+    body { font: 14px system-ui, sans-serif; margin: 24px; max-width: 980px; }
+    button, select { margin: 4px 6px 4px 0; padding: 6px 10px; }
+    pre { background: #f4f4f4; padding: 10px; overflow: auto; max-height: 280px; white-space: pre-wrap; word-break: break-all; }
+    .row { display: flex; gap: 16px; }
+    .row > div { flex: 1; min-width: 0; }
+    #where { padding: 8px; background: #fff7e0; }
+  </style>
+  <script src="config.js"></script>
+</head>
+<body>
+  <h1>Campaign Sender: login lab</h1>
+  <p>
+    Store tokens in:
+    <select id="mode">
+      <option value="local">localStorage (naive)</option>
+      <option value="memory">memory only</option>
+    </select>
+    <button id="login">Log in with Cognito</button>
+    <button id="logout">Log out</button>
+  </p>
+  <p>
+    <button id="callAccess">GET /api/queue with the access token</button>
+    <button id="callId">GET /api/queue with the ID token</button>
+    <button id="create">POST /api/campaigns (300 recipients)</button>
+    <button id="refresh">Refresh tokens</button>
+    <button id="steal">Simulate XSS: read storage</button>
+  </p>
+  <p id="where">Not logged in.</p>
+  <div class="row">
+    <div><h3>ID token: who you are (for this page)</h3><pre id="idc">-</pre></div>
+    <div><h3>Access token: what you may call (for the API)</h3><pre id="atc">-</pre></div>
+  </div>
+  <h3>Log (newest first)</h3>
+  <pre id="log"></pre>
+
+<script>
+const C = window.CFG;
+let tokens = null;   // {id_token, access_token, refresh_token, expires_in, token_type}
+
+const $ = id => document.getElementById(id);
+const log = msg => { $('log').textContent = `${new Date().toLocaleTimeString()}  ${msg}\n` + $('log').textContent; };
+const mode = () => sessionStorage.getItem('mode') || 'local';
+const b64url = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes)))
+  .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const claims = jwt => {
+  const part = jwt.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+  return JSON.parse(atob(part + '='.repeat((4 - part.length % 4) % 4)));
+};
+
+function show() {
+  $('mode').value = mode();
+  if (!tokens) {
+    $('idc').textContent = $('atc').textContent = '-';
+    $('where').textContent = 'Not logged in.';
+    return;
+  }
+  $('idc').textContent = JSON.stringify(claims(tokens.id_token), null, 2);
+  $('atc').textContent = JSON.stringify(claims(tokens.access_token), null, 2);
+  $('where').textContent = mode() === 'local'
+    ? 'Tokens are in localStorage: DevTools > Application > Local Storage > http://localhost:8080 > "tokens". They survive a reload, and any script on this page can read them.'
+    : 'Tokens live only in a JavaScript variable, in no storage at all. A reload drops them; logging in again is quick because Cognito\'s cookie remembers you.';
+}
+
+function save(t) {
+  tokens = t;
+  if (mode() === 'local') localStorage.setItem('tokens', JSON.stringify(t));
+  else localStorage.removeItem('tokens');
+  show();
+}
+
+// Step 1: send the browser to Cognito's hosted UI. PKCE: we keep a random verifier and send only
+// its SHA-256 hash, so a stolen authorization code is useless without the verifier.
+async function login() {
+  sessionStorage.setItem('mode', $('mode').value);
+  const verifier = b64url(crypto.getRandomValues(new Uint8Array(48)));
+  const state = b64url(crypto.getRandomValues(new Uint8Array(16)));
+  sessionStorage.setItem('pkce_verifier', verifier);
+  sessionStorage.setItem('oauth_state', state);
+  const challenge = b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
+  const q = new URLSearchParams({
+    response_type: 'code', client_id: C.clientId, redirect_uri: C.redirectUri,
+    scope: 'openid email profile', code_challenge_method: 'S256', code_challenge: challenge, state
+  });
+  location.assign(`${C.authDomain}/oauth2/authorize?${q}`);
+}
+
+async function tokenRequest(params) {
+  const r = await fetch(`${C.authDomain}/oauth2/token`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams(params)
+  });
+  const body = await r.json();
+  if (!r.ok) throw new Error(JSON.stringify(body));
+  return body;
+}
+
+// Step 2: Cognito redirects back with ?code=...; exchange it (plus the verifier) for tokens.
+async function handleRedirect() {
+  const p = new URLSearchParams(location.search);
+  const code = p.get('code');
+  if (!code) return false;
+  history.replaceState({}, '', C.redirectUri);   // remove the code from the address bar
+  if (p.get('state') !== sessionStorage.getItem('oauth_state')) {
+    log('state mismatch: ignoring this redirect (possible forged login)');
+    return true;
+  }
+  const t = await tokenRequest({
+    grant_type: 'authorization_code', client_id: C.clientId, code,
+    redirect_uri: C.redirectUri, code_verifier: sessionStorage.getItem('pkce_verifier')
+  });
+  sessionStorage.removeItem('pkce_verifier');
+  sessionStorage.removeItem('oauth_state');
+  save(t);
+  log(`logged in: authorization code exchanged for tokens (access token valid ${t.expires_in} s)`);
+  return true;
+}
+
+async function call(method, path, which, body) {
+  if (!tokens) return log('log in first');
+  let status, text;
+  try {
+    const r = await fetch(C.apiBase + path, {
+      method,
+      headers: { Authorization: `Bearer ${tokens[which]}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined
+    });
+    status = r.status;
+    text = await r.text();
+  } catch (e) {
+    status = 'network error';
+    text = `${e.message} (no CORS headers on the response, or the load balancer isn't reachable yet)`;
+  }
+  log(`${method} ${path} with ${which}: ${status} ${text}`);
+}
+
+async function refresh() {
+  if (!tokens) return log('log in first');
+  try {
+    const t = await tokenRequest({ grant_type: 'refresh_token', client_id: C.clientId, refresh_token: tokens.refresh_token });
+    save({ ...tokens, ...t });   // the response has new ID and access tokens, but no new refresh token
+    log('refreshed: new access token without asking for the password or MFA');
+  } catch (e) { log(`refresh failed: ${e.message}`); }
+}
+
+function steal() {
+  const s = localStorage.getItem('tokens');
+  log(s ? `an injected script just read: ${s.slice(0, 140)}...` : 'an injected script found nothing in localStorage');
+}
+
+function logout() {
+  localStorage.removeItem('tokens');
+  tokens = null;
+  // Cognito's /logout clears ITS session cookie too; without it, "Log in" would skip the password.
+  location.assign(`${C.authDomain}/logout?` + new URLSearchParams({ client_id: C.clientId, logout_uri: C.redirectUri }));
+}
+
+$('login').onclick = login;
+$('logout').onclick = logout;
+$('callAccess').onclick = () => call('GET', '/queue', 'access_token');
+$('callId').onclick = () => call('GET', '/queue', 'id_token');
+$('create').onclick = () => call('POST', '/campaigns', 'access_token', { message: 'sent from the login lab', audienceSize: 300 });
+$('refresh').onclick = refresh;
+$('steal').onclick = steal;
+$('mode').onchange = () => { sessionStorage.setItem('mode', $('mode').value); if (tokens) save(tokens); };
+
+(async () => {
+  if (!C) { log('config.js missing: run labs/e2e/ui.sh'); return; }
+  try {
+    const redirected = await handleRedirect();
+    if (!redirected && mode() === 'local' && localStorage.getItem('tokens')) {
+      tokens = JSON.parse(localStorage.getItem('tokens'));
+      log('restored tokens from localStorage: they survived the reload');
+    }
+  } catch (e) { log(`error: ${e.message}`); }
+  show();
+})();
+</script>
+</body>
+</html>

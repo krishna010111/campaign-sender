@@ -63,3 +63,10 @@ stages:
     worker_nodes_min: 0
     worker_mode: reliable
     scale_down_window: 60
+  6:
+    title: "End-to-end: reliable worker, KEDA, one pinned worker node (no node-scaler)"
+    worker_scaler: keda
+    node_scaler: false
+    worker_nodes_min: 1
+    worker_mode: reliable
+    scale_down_window: 60
