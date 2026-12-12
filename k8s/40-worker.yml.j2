@@ -40,6 +40,8 @@ spec:
       # SIGTERM -> the worker finishes its batch (SHUTDOWN_GRACE_MS) -> exits. Kubernetes waits this
       # long before SIGKILL; keep it longer than SHUTDOWN_GRACE_MS.
       terminationGracePeriodSeconds: 30
+      serviceAccountName: campaign-worker
+      securityContext: { fsGroup: 10001 }   # lets uid 10001 read the IRSA token file
       containers:
         - name: worker
           image: {{ registry }}/campaign-worker:{{ image_tag }}
@@ -56,6 +58,18 @@ spec:
               value: "3"
             - name: SHUTDOWN_GRACE_MS
               value: "25000"
+{% if q_sqs | bool %}
+            - name: QUEUE_MODE
+              value: sqs
+            - name: AWS_REGION
+              value: "{{ region }}"
+            - name: SQS_QUEUE_URL
+              value: "{{ queue_out.work_queue_url.value }}"
+{% endif %}
+{% if q_sqs | bool and not (q_irsa | bool) %}
+          envFrom:
+            - secretRef: { name: aws-queue-creds }   # naive: the lab keys (06-queue-creds.yml.j2)
+{% endif %}
           resources:
             requests: { cpu: 150m, memory: 256Mi }
             limits: { cpu: 250m, memory: 512Mi }

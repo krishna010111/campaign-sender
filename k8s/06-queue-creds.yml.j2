@@ -1,0 +1,25 @@
+# QUEUE=sqs only. The lab user's access keys as a Secret: the NAIVE way to give pods AWS access.
+#
+# What's wrong with it (look, don't just read):
+#   kubectl -n workers get secret aws-queue-creds -o jsonpath='{.data.AWS_SECRET_ACCESS_KEY}' | base64 -d
+# Anyone who can read Secrets in the namespace now holds keys that can do everything the lab user
+# can, in every service, until the keys are rotated. Base64 is encoding, not encryption.
+#
+# workers: always (KEDA's aws-sqs-queue scaler reads the queue depth with these keys).
+# campaign: only without IRSA, because with IRSA the api pod uses its own role.
+{% set namespaces = ['workers'] + ([] if q_irsa | bool else ['campaign']) %}
+{% for ns in namespaces %}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: aws-queue-creds
+  namespace: {{ ns }}
+type: Opaque
+stringData:
+  AWS_ACCESS_KEY_ID: "{{ lookup('env', 'AWS_ACCESS_KEY_ID') }}"
+  AWS_SECRET_ACCESS_KEY: "{{ lookup('env', 'AWS_SECRET_ACCESS_KEY') }}"
+{% if lookup('env', 'AWS_SESSION_TOKEN') | length > 0 %}
+  AWS_SESSION_TOKEN: "{{ lookup('env', 'AWS_SESSION_TOKEN') }}"
+{% endif %}
+{% endfor %}

@@ -1,0 +1,29 @@
+# Service accounts for the api and the worker. Each pod runs as its own service account, so each
+# can get its own AWS identity.
+#
+# QUEUE=sqs IRSA=true: the annotation names the pod's IAM role (infra/40-queue). EKS's pod
+# identity webhook sees it and injects AWS_ROLE_ARN + AWS_WEB_IDENTITY_TOKEN_FILE (a projected
+# token signed by the cluster). The AWS SDK swaps that token for role credentials with STS
+# AssumeRoleWithWebIdentity. No keys anywhere.
+#
+# Otherwise there is no annotation, and in QUEUE=sqs the pods read the lab keys from the
+# aws-queue-creds Secret instead (06-queue-creds.yml.j2).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: api
+  namespace: campaign
+{% if q_sqs | bool and q_irsa | bool %}
+  annotations:
+    eks.amazonaws.com/role-arn: "{{ queue_out.api_role_arn.value }}"
+{% endif %}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: campaign-worker
+  namespace: workers
+{% if q_sqs | bool and q_irsa | bool %}
+  annotations:
+    eks.amazonaws.com/role-arn: "{{ queue_out.worker_role_arn.value }}"
+{% endif %}

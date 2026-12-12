@@ -26,9 +26,39 @@ spec:
           # that are in the middle of a batch.
           stabilizationWindowSeconds: {{ s.scale_down_window }}
   triggers:
+{% if q_sqs | bool %}
+    # QUEUE=sqs: KEDA counts ApproximateNumberOfMessages + ApproximateNumberOfMessagesNotVisible
+    # (waiting + being worked on), so a busy worker is not scaled away mid-batch.
+    - type: aws-sqs-queue
+      authenticationRef: { name: aws-queue-creds }
+      metadata:
+        queueURL: "{{ queue_out.work_queue_url.value }}"
+        awsRegion: "{{ region }}"
+        queueLength: "5"   # target batches per worker
+{% else %}
     - type: redis
       metadata:
         address: "{{ redis_endpoint }}:6379"
         enableTLS: "{{ redis_tls | string | lower }}"
         listName: queue:jobs
         listLength: "5"   # target batches waiting per worker
+{% endif %}
+{% if q_sqs | bool %}
+---
+# KEDA reads the queue depth with the lab keys even when the pods use IRSA. The right way: an IRSA
+# role for the keda-operator service account, a WorkerReadsDepth-style statement in the work
+# queue's policy granting it sqs:GetQueueAttributes, and `podIdentity: { provider: aws }` here.
+# Left out to keep the lab inside 2 hours.
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata:
+  name: aws-queue-creds
+  namespace: workers
+spec:
+  secretTargetRef:
+    - { parameter: awsAccessKeyID, name: aws-queue-creds, key: AWS_ACCESS_KEY_ID }
+    - { parameter: awsSecretAccessKey, name: aws-queue-creds, key: AWS_SECRET_ACCESS_KEY }
+{% if lookup('env', 'AWS_SESSION_TOKEN') | length > 0 %}
+    - { parameter: awsSessionToken, name: aws-queue-creds, key: AWS_SESSION_TOKEN }
+{% endif %}
+{% endif %}

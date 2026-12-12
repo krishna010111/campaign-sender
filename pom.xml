@@ -28,10 +28,24 @@
         <jedis.version>7.5.3</jedis.version>
         <maven-shade-plugin.version>3.6.2</maven-shade-plugin.version>
         <jib-maven-plugin.version>3.5.2</jib-maven-plugin.version>
+        <aws-sdk.version>2.60.4</aws-sdk.version>
         <!-- Overridden by `make images`: -Dimage.registry=<acct>.dkr.ecr...  -Dimage.tag=<git sha> -->
         <image.registry>local</image.registry>
         <image.tag>dev</image.tag>
     </properties>
+
+    <!-- AWS SDK v2 (QUEUE=sqs): one BOM keeps sns, sqs and sts on the same version. -->
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>software.amazon.awssdk</groupId>
+                <artifactId>bom</artifactId>
+                <version>${aws-sdk.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
 
     <build>
         <pluginManagement>

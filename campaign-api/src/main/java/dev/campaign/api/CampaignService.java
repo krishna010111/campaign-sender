@@ -2,14 +2,11 @@ package dev.campaign.api;
 
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.data.redis.core.Cursor;
-import org.springframework.data.redis.core.ScanOptions;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.json.JsonMapper;
@@ -24,10 +21,12 @@ public class CampaignService {
 
     private final StringRedisTemplate redis;
     private final JsonMapper json;
+    private final BatchQueue queue;
 
-    public CampaignService(StringRedisTemplate redis, JsonMapper json) {
+    public CampaignService(StringRedisTemplate redis, JsonMapper json, BatchQueue queue) {
         this.redis = redis;
         this.json = json;
+        this.queue = queue;
     }
 
     /** Saves the campaign, then splits the audience into batches and appends them to the queue. */
@@ -48,8 +47,7 @@ public class CampaignService {
             int to = Math.min(from + batchSize, audienceSize);
             docs.add(json.writeValueAsString(new Batch(id, b, from, to, message)));
         }
-        // One RPUSH with all batches = one round trip to Redis instead of `batches` round trips.
-        redis.opsForList().rightPushAll(RedisKeys.QUEUE, docs);
+        queue.enqueue(id, docs); // Redis list or SNS topic, depending on QUEUE_MODE
 
         log.info("campaign {} created: {} recipients in {} batches of {}", id, audienceSize, batches, batchSize);
         return id;
@@ -77,27 +75,7 @@ public class CampaignService {
     }
 
     public Map<String, Long> queueDepth() {
-        long waiting = size(redis.opsForList().size(RedisKeys.QUEUE));
-        long processing = 0;
-        try (Cursor<String> keys = redis.scan(ScanOptions.scanOptions()
-                .match(RedisKeys.PROCESSING_PREFIX + "*").count(100).build())) {
-            while (keys.hasNext()) {
-                processing += size(redis.opsForList().size(keys.next()));
-            }
-        }
-        long alive = 0;
-        try (Cursor<String> keys = redis.scan(ScanOptions.scanOptions()
-                .match(RedisKeys.ALIVE_PREFIX + "*").count(100).build())) {
-            while (keys.hasNext()) {
-                keys.next();
-                alive++;
-            }
-        }
-        Map<String, Long> out = new LinkedHashMap<>();
-        out.put("waiting", waiting);
-        out.put("processing", processing);
-        out.put("workersAlive", alive);
-        return out;
+        return queue.depth();
     }
 
     private static long size(Long n) {

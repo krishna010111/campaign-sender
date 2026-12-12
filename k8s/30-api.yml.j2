@@ -14,6 +14,9 @@ spec:
       labels: { app: api }
     spec:
       nodeSelector: { role: system }
+      serviceAccountName: api
+      # The IRSA token file is mounted root-owned; fsGroup lets the non-root JVM (uid 10001) read it.
+      securityContext: { fsGroup: 10001 }
       containers:
         - name: api
           image: {{ registry }}/campaign-api:{{ image_tag }}
@@ -24,6 +27,24 @@ spec:
               value: "{{ redis_endpoint }}"
             - name: REDIS_SSL
               value: "{{ redis_tls | string | lower }}"
+{% if q_sqs | bool %}
+            - name: QUEUE_MODE
+              value: sqs
+            - name: AWS_REGION
+              value: "{{ region }}"
+            - name: SNS_TOPIC_ARN
+              value: "{{ queue_out.topic_arn.value }}"
+            - name: SQS_QUEUE_URL
+              value: "{{ queue_out.work_queue_url.value }}"
+            - name: SQS_DLQ_URL
+              value: "{{ queue_out.dlq_url.value }}"
+            - name: SQS_AUDIT_URL
+              value: "{{ queue_out.audit_queue_url.value }}"
+{% endif %}
+{% if q_sqs | bool and not (q_irsa | bool) %}
+          envFrom:
+            - secretRef: { name: aws-queue-creds }   # naive: the lab keys (06-queue-creds.yml.j2)
+{% endif %}
           startupProbe:
             httpGet: { path: /actuator/health/liveness, port: 8080 }
             periodSeconds: 5

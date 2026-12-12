@@ -10,6 +10,7 @@
 #   make reset-data       wipe Redis + provider counters between experiments
 #   make down             destroy everything (optional: the lab is wiped anyway)
 #   make reset            forget local Terraform state (run at the start of every NEW lab)
+#   make queue            SNS + SQS fan-out (IRSA=true for per-pod roles); then make deploy QUEUE=sqs
 #
 # End-to-end lab (after make up STAGE=6):
 #   make auth             Cognito pool, hosted-UI domain, app clients, tenant groups
@@ -22,6 +23,10 @@ REGION      ?= us-east-1
 CLUSTER     ?= campaign
 STAGE       ?= 1
 TF          ?= terraform
+# Where batches wait: redis (default) or sqs (SNS fan-out to SQS: make queue, then deploy QUEUE=sqs).
+QUEUE       ?= redis
+# QUEUE=sqs only: true = per-pod IAM roles via IRSA (make queue IRSA=true), false = lab keys Secret.
+IRSA        ?= false
 # Image tag = git SHA. Uncommitted changes get a unique "-dirty-<time>" suffix: re-pushing the
 # same tag would leave nodes running the image they already cached under that tag.
 TAG         ?= $(shell git rev-parse --short HEAD)$(shell git diff --quiet HEAD 2>/dev/null || date +-dirty-%m%d%H%M%S)
@@ -78,7 +83,13 @@ deploy:
 	@test -n "$(REGISTRY)" || { echo "no registry: run make ecr first"; exit 1; }
 	ansible-galaxy collection install -r ansible/requirements.yml >/dev/null
 	ansible-playbook ansible/deploy.yml -e stage=$(STAGE) -e registry=$(REGISTRY) \
-	  -e image_tag=$(DEPLOY_TAG) -e cluster_name=$(CLUSTER) -e region=$(REGION) -e redis_host=$(REDIS_HOST) -e workers_asg=$(WORKERS_ASG)
+	  -e image_tag=$(DEPLOY_TAG) -e cluster_name=$(CLUSTER) -e region=$(REGION) -e redis_host=$(REDIS_HOST) -e workers_asg=$(WORKERS_ASG) \
+	  -e queue_mode=$(QUEUE) -e tf=$(TF)
+
+# SNS topic + SQS work/dead-letter/audit queues (infra/40-queue). IRSA=true adds per-pod roles.
+queue:
+	$(TF) -chdir=infra/40-queue init -input=false -upgrade >/dev/null
+	$(TF) -chdir=infra/40-queue apply -input=false -auto-approve -var irsa=$(IRSA) -var cluster_name=$(CLUSTER) -var region=$(REGION)
 
 forward: unforward
 	@mkdir -p .logs
@@ -103,6 +114,7 @@ reset-data:
 	curl -sf -X POST localhost:8081/stats/reset >/dev/null && echo "provider stats reset (needs make forward)"
 
 down: unforward
+	-$(TF) -chdir=infra/40-queue destroy -input=false -auto-approve -var cluster_name=$(CLUSTER) -var region=$(REGION) 2>/dev/null
 	@roles=$$($(TF) -chdir=infra/10-eks state list 2>/dev/null | grep -q '^aws_iam_role.cluster' && echo true || echo false); \
 	$(TF) -chdir=infra/10-eks destroy -input=false -auto-approve -var cluster_name=$(CLUSTER) -var region=$(REGION) -var create_eks_roles=$$roles
 	$(TF) -chdir=infra/00-ecr destroy -input=false -auto-approve

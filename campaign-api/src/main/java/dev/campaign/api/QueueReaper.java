@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.data.redis.connection.RedisListCommands.Direction;
 import org.springframework.data.redis.core.Cursor;
 import org.springframework.data.redis.core.ScanOptions;
@@ -22,8 +23,12 @@ import org.springframework.stereotype.Component;
  * This is a lease: a worker "owns" a batch only while it keeps renewing its heartbeat.
  * A worker that is merely slow (long GC pause) can lose its lease and the batch may then be
  * processed twice. That is why the worker also needs idempotency, not just this reaper.
+ *
+ * Redis mode only. With QUEUE_MODE=sqs, SQS does this job itself: a received message is hidden
+ * for the visibility timeout and comes back if the worker never deletes it.
  */
 @Component
+@ConditionalOnProperty(name = "queue.mode", havingValue = "redis", matchIfMissing = true)
 public class QueueReaper {
 
     private static final Logger log = LoggerFactory.getLogger(QueueReaper.class);

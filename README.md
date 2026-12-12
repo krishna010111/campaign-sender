@@ -253,3 +253,21 @@ Both apps take `REDIS_SSL=true` for ElastiCache's encryption in transit. Locally
 **Start here: [docs/scaling-stages.md](docs/scaling-stages.md).** It's the 2-hour lab plan:
 five stages that each break scaling in a different way (fixed size, HPA on CPU, Pending pods,
 data loss on scale-in) and then fix it.
+
+## Queue modes: Redis or SNS + SQS
+
+`QUEUE=redis` (default) keeps batches in the Redis list `queue:jobs`, with a processing list per
+worker, a heartbeat and `QueueReaper` to requeue a dead worker's batch.
+
+`QUEUE=sqs` publishes each batch to the SNS topic `campaign-batches`, which fans out to two SQS
+queues: `campaign-work` (the workers) and `campaign-audit` (a record of everything published).
+SQS's visibility timeout replaces the processing list, heartbeat and reaper; a batch that fails
+5 times moves to `campaign-work-dlq`. Redis still holds the campaign state in both modes.
+
+    make queue                         # SNS topic + 3 queues (infra/40-queue)
+    make deploy STAGE=6 QUEUE=sqs      # pods use the lab keys from a Secret (naive)
+    make queue IRSA=true && make deploy STAGE=6 QUEUE=sqs   # per-pod roles, granted by the queue
+                                                            # and topic policies (right way)
+
+Run the same thing locally against an emulator (`pip install "moto[server]"`, `moto_server -p 5055`)
+with `AWS_ENDPOINT_URL=http://localhost:5055 QUEUE_MODE=sqs`; the Day 30 doc has the commands.

@@ -28,8 +28,8 @@ public final class WorkerMain {
 
     public static void main(String[] args) throws Exception {
         WorkerConfig cfg = WorkerConfig.fromEnv(System.getenv());
-        log.info("worker {} starting in {} mode, concurrency {}", cfg.workerId(),
-                cfg.reliable() ? "RELIABLE" : "NAIVE", cfg.sendConcurrency());
+        log.info("worker {} starting in {} mode, queue {}, concurrency {}", cfg.workerId(),
+                cfg.reliable() ? "RELIABLE" : "NAIVE", cfg.sqs() ? "SQS" : "REDIS", cfg.sendConcurrency());
 
         UnifiedJedis redis = RedisClient.builder()
                 .hostAndPort(cfg.redisHost(), cfg.redisPort())
@@ -39,6 +39,23 @@ public final class WorkerMain {
         JsonMapper json = JsonMapper.builder().build();
         BatchProcessor processor = new BatchProcessor(cfg, redis, new SmsClient(cfg.providerUrl()));
         CountDownLatch stopped = new CountDownLatch(1);
+
+        if (cfg.sqs()) {
+            // SQS's visibility timeout replaces the processing list, heartbeat and reaper.
+            if (cfg.reliable()) {
+                installGracefulShutdown(cfg, stopped);
+            }
+            long done = 0;
+            try {
+                done = new SqsWorker(cfg, processor, json).run(() -> running);
+            } finally {
+                log.info("worker {} stopping after {} batches", cfg.workerId(), done);
+                processor.close();
+                redis.close();
+                stopped.countDown();
+            }
+            return;
+        }
 
         ScheduledExecutorService heartbeat = null;
         if (cfg.reliable()) {
@@ -119,7 +136,7 @@ public final class WorkerMain {
             running = false;
             try {
                 if (!stopped.await(cfg.shutdownGraceMs(), TimeUnit.MILLISECONDS)) {
-                    log.warn("grace period over with a batch unfinished; the reaper will requeue it");
+                    log.warn("grace period over with a batch unfinished; it will be requeued (reaper or SQS visibility timeout)");
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();

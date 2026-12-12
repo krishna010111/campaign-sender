@@ -3,6 +3,7 @@
 # between stages in either direction: whatever a stage does not use is removed.
 #
 #   make deploy STAGE=1      (fills in registry, image_tag, cluster_name, region)
+#   make deploy STAGE=6 QUEUE=sqs    batches go through SNS + SQS (make queue first) instead of Redis
 - name: Deploy campaign-sender to EKS
   hosts: localhost
   connection: local
@@ -17,6 +18,9 @@
     redis_managed: "{{ (redis_host | default('')) | length > 0 }}"
     redis_endpoint: "{{ redis_host if redis_managed | bool else 'redis.campaign.svc.cluster.local' }}"
     redis_tls: "{{ redis_managed | bool }}"
+    # QUEUE=sqs: batches go through SNS -> SQS (infra/40-queue); Redis keeps the campaign state.
+    q_sqs: "{{ (queue_mode | default('redis')) == 'sqs' }}"
+    tf_bin: "{{ tf | default('terraform') }}"
 
   tasks:
     - name: Check required variables
@@ -30,11 +34,32 @@
           - stage is defined and (stage | int) in stages
         fail_msg: "Pass -e stage=1..6 registry=... image_tag=... cluster_name=... region=... workers_asg=... (or use make deploy STAGE=n)"
 
+    - name: Read the SNS/SQS layer's outputs (QUEUE=sqs)
+      ansible.builtin.command:
+        cmd: "{{ tf_bin }} -chdir={{ playbook_dir }}/../infra/40-queue output -json"
+      register: queue_tf
+      changed_when: false
+      when: q_sqs | bool
+
+    - name: Remember the queue settings
+      ansible.builtin.set_fact:
+        queue_out: "{{ (queue_tf.stdout | from_json) if q_sqs | bool else {} }}"
+        q_irsa: "{{ q_sqs | bool and ((queue_tf.stdout | from_json).worker_role_arn.value | default('')) | length > 0 }}"
+
+    - name: Check the queue layer exists and keys are available
+      ansible.builtin.assert:
+        that:
+          - queue_out.work_queue_url is defined
+          - lookup('env', 'AWS_ACCESS_KEY_ID') | length > 0
+        fail_msg: "QUEUE=sqs: run make queue first (and keep the lab keys in lab.env: KEDA reads the queue depth with them)"
+      when: q_sqs | bool
+
     - name: Stage
       ansible.builtin.debug:
         msg:
           - "STAGE {{ stage }}: {{ s.title }}"
           - "Redis: {{ ('ElastiCache ' ~ redis_endpoint ~ ' (TLS)') if redis_managed | bool else 'in-cluster pod (ElastiCache off)' }}"
+          - "Queue: {{ ('SNS -> SQS, pods use ' ~ ('their own IAM roles (IRSA)' if q_irsa | bool else 'the lab keys from a Secret')) if q_sqs | bool else 'Redis list queue:jobs' }}"
 
     # ---- 1. kubeconfig ----------------------------------------------------------------------
     - name: Point kubectl at the cluster
@@ -134,13 +159,37 @@
       loop_control:
         label: "{{ item.file }}"
 
-    - name: Apply namespaces, provider, api, worker, redis-cli
+    - name: Apply namespaces and service accounts
       kubernetes.core.k8s:
         state: present
         apply: true
         template: "{{ manifests_dir }}/{{ item }}"
       loop:
         - 00-namespaces.yml.j2
+        - 05-identity.yml.j2
+
+    - name: Lab keys Secret for the queue (QUEUE=sqs)
+      kubernetes.core.k8s:
+        state: present
+        apply: true
+        template: "{{ manifests_dir }}/06-queue-creds.yml.j2"
+      when: q_sqs | bool
+      no_log: true   # the rendered Secret holds the keys
+
+    - name: Remove queue key Secrets that this mode doesn't use
+      kubernetes.core.k8s:
+        state: absent
+        kind: Secret
+        name: aws-queue-creds
+        namespace: "{{ item }}"
+      loop: "{{ ['workers', 'campaign'] if not (q_sqs | bool) else (['campaign'] if q_irsa | bool else []) }}"
+
+    - name: Apply provider, api, worker, redis-cli
+      kubernetes.core.k8s:
+        state: present
+        apply: true
+        template: "{{ manifests_dir }}/{{ item }}"
+      loop:
         - 15-redis-cli.yml.j2
         - 20-provider.yml.j2
         - 30-api.yml.j2

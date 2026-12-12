@@ -18,6 +18,15 @@ spring:
 reaper:
   interval-ms: 10000
 
+# Where batches wait for a worker: redis (default) or sqs (SNS fan-out to SQS, infra/40-queue).
+queue:
+  mode: ${QUEUE_MODE:redis}
+  sqs:
+    topic-arn: ${SNS_TOPIC_ARN:}
+    work-queue-url: ${SQS_QUEUE_URL:}
+    dlq-url: ${SQS_DLQ_URL:}
+    audit-queue-url: ${SQS_AUDIT_URL:}
+
 management:
   endpoints:
     web:
