@@ -204,6 +204,7 @@ function show() {
 
 function save(t) {
   tokens = t;
+  pollStopped = false;
   if (mode() === 'local') localStorage.setItem('tokens', JSON.stringify(t));
   else localStorage.removeItem('tokens');
   show();
@@ -319,12 +320,22 @@ async function createCampaign() {
   }
 }
 
+let polling = false, pollStopped = false;   // save() clears pollStopped
 async function pollCampaigns() {
-  if (!tokens) return;
-  for (const c of campaigns.filter(c => c.state !== 'COMPLETED').slice(0, 2)) {   // stay under Kong's limit
-    const r = await api('GET', `/campaigns/${c.id}`);
-    if (r && r.status === 200 && r.json) Object.assign(c, r.json);
-  }
+  if (!tokens || polling || pollStopped) return;   // a slow answer must not stack up polls behind it
+  polling = true;
+  try {
+    for (const c of campaigns.filter(c => c.state === 'QUEUED' || c.state === 'SENDING').slice(0, 2)) {   // stay under Kong's limit
+      const r = await api('GET', `/campaigns/${c.id}`);
+      if (r && r.status === 200 && r.json) Object.assign(c, r.json);
+      else if (r && r.status === 404) c.state = 'GONE (Redis flushed?)';   // stop asking for it
+      else if (r && r.status === 401) {   // the access token lives 15 minutes; don't repeat this every 10 s
+        pollStopped = true;
+        log('status polling paused: the access token expired or was rejected. Click "Refresh tokens" (or log in again) to resume.');
+        break;
+      }
+    }
+  } finally { polling = false; }
   renderCampaigns();
 }
 
@@ -365,6 +376,10 @@ setInterval(() => { if ($('autoCluster').checked) loadCluster(); }, 5000);
 
 (async () => {
   if (!C) { log('config.js missing: run labs/e2e/ui.sh'); return; }
+  // Cognito only redirects back to C.redirectUri (localhost), and storage is per origin: on
+  // 127.0.0.1 the PKCE verifier would be left behind. Move to the right address first.
+  const home = new URL(C.redirectUri);
+  if (location.origin !== home.origin) { location.replace(home.href + location.search); return; }
   try {
     const redirected = await handleRedirect();
     if (!redirected && mode() === 'local' && localStorage.getItem('tokens')) {

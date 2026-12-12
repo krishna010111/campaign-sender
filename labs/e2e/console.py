@@ -10,7 +10,7 @@ That makes it powerful, so it only answers requests that come from this page:
   - every /admin call must carry the header X-Lab-Console: 1. A page on another site can't add a
     custom header to a cross-site request without a CORS preflight, and this server never
     approves one (it has no CORS headers at all).
-  - Origin, when sent, must be http://localhost:8080.
+  - Origin, when sent, must be http://localhost:8080 (or http://127.0.0.1:8080).
   - Host must be localhost or 127.0.0.1, which blocks DNS-rebinding tricks.
 In production none of this would exist: admins would log in through Cognito like everyone else
 (an "admins" group in their token) and a backend with its own IAM role would do these calls.
@@ -33,7 +33,8 @@ UI_DIR = os.path.join(HERE, "ui")
 LOGS = os.path.join(REPO, ".logs")
 TF = os.environ.get("TF", "terraform")
 PORT = int(os.environ.get("CONSOLE_PORT", "8080"))
-ALLOWED_ORIGIN = f"http://localhost:{PORT}"
+# The page itself sends anyone on 127.0.0.1 to localhost (Cognito's callback URL), but accept both.
+ALLOWED_ORIGINS = {f"http://localhost:{PORT}", f"http://127.0.0.1:{PORT}"}
 TENANTS = ["acme", "globex"]
 USERNAME_RE = re.compile(r"^[a-z][a-z0-9_-]{1,30}$")
 
@@ -51,7 +52,9 @@ def cognito(*args):
 
 
 def new_password():
-    # 18 characters, every class the pool requires; no "=" or "," (see cognito-user.sh).
+    # 18 characters, every class the pool requires; no "=" or "," (see cognito-user.sh). It may
+    # start with "-", so callers pass it as --password=<pw>: the CLI would read "--password -x..."
+    # as a missing value followed by an unknown option.
     pick = secrets.choice
     chars = [pick(string.ascii_lowercase), pick(string.ascii_uppercase), pick(string.digits), pick("!#%+-?@^_")]
     chars += [pick(string.ascii_letters + string.digits) for _ in range(14)]
@@ -71,16 +74,21 @@ POOL = None  # read on start-up
 
 
 def list_users():
+    # One call per tenant group instead of one per user: each `aws` call costs ~1 s of start-up.
+    # The CLI follows PaginationToken by itself, so these return every user.
+    tenants_of = {}
+    for t in TENANTS:
+        for u in cognito("list-users-in-group", "--user-pool-id", POOL, "--group-name", f"tenant-{t}").get("Users", []):
+            tenants_of.setdefault(u["Username"], []).append(t)
     users = []
     for u in cognito("list-users", "--user-pool-id", POOL).get("Users", []):
         name = u["Username"]
-        groups = cognito("admin-list-groups-for-user", "--user-pool-id", POOL, "--username", name).get("Groups", [])
         users.append({
             "username": name,
             "status": u.get("UserStatus"),
             "enabled": u.get("Enabled"),
             "created": u.get("UserCreateDate"),
-            "tenants": [g["GroupName"].removeprefix("tenant-") for g in groups if g["GroupName"].startswith("tenant-")],
+            "tenants": tenants_of.get(name, []),
             "has_cli_mfa_secret": os.path.exists(os.path.join(LOGS, f"totp-{name}.secret")),
         })
     return sorted(users, key=lambda x: x["username"])
@@ -90,8 +98,10 @@ def user_exists(username):
     try:
         cognito("admin-get-user", "--user-pool-id", POOL, "--username", username)
         return True
-    except RuntimeError:
-        return False
+    except RuntimeError as e:
+        if "UserNotFoundException" in str(e):
+            return False
+        raise   # expired keys, throttling...: show the real error, don't try to create the user
 
 
 def create_user(username, tenant):
@@ -104,7 +114,7 @@ def create_user(username, tenant):
         cognito("admin-create-user", "--user-pool-id", POOL, "--username", username, "--message-action", "SUPPRESS")
     password = new_password()
     cognito("admin-set-user-password", "--user-pool-id", POOL, "--username", username,
-            "--password", password, "--permanent")
+            f"--password={password}", "--permanent")
     for other in TENANTS:   # one tenant per user
         if other != tenant:
             try:
@@ -120,7 +130,7 @@ def create_user(username, tenant):
 def reset_password(username):
     password = new_password()
     cognito("admin-set-user-password", "--user-pool-id", POOL, "--username", username,
-            "--password", password, "--permanent")
+            f"--password={password}", "--permanent")
     save_password(username, password)
     return {"username": username, "password": password}
 
@@ -173,6 +183,11 @@ class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=UI_DIR, **kwargs)
 
+    def end_headers(self):
+        # config.js changes with every lab; a cached copy would send the login to last lab's pool.
+        self.send_header("Cache-Control", "no-store")
+        super().end_headers()
+
     def log_message(self, fmt, *args):
         sys.stdout.write(f"{self.log_date_time_string()}  {fmt % args}\n")
 
@@ -180,7 +195,7 @@ class Handler(SimpleHTTPRequestHandler):
         if self.headers.get("X-Lab-Console") != "1":
             return "missing X-Lab-Console header"
         origin = self.headers.get("Origin")
-        if origin and origin != ALLOWED_ORIGIN:
+        if origin and origin not in ALLOWED_ORIGINS:
             return f"origin {origin} not allowed"
         host = (self.headers.get("Host") or "").rsplit(":", 1)[0]
         if host not in ("localhost", "127.0.0.1"):
@@ -191,7 +206,6 @@ class Handler(SimpleHTTPRequestHandler):
         data = json.dumps(body).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
-        self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)

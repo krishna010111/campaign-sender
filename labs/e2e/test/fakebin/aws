@@ -4,9 +4,11 @@ st_path = "/tmp/ct/state.json"
 st = json.load(open(st_path)) if os.path.exists(st_path) else {"users": {}}
 a = sys.argv[1:]
 if a[0] != "cognito-idp": sys.exit("unexpected")
-op = a[1]; args = {a[i]: a[i+1] for i in range(2, len(a)-1) if a[i].startswith("--")}
+op = a[1]; a = [x for arg in a for x in (arg.split("=", 1) if arg.startswith("--") and "=" in arg else [arg])]
+args = {a[i]: a[i+1] for i in range(2, len(a)-1) if a[i].startswith("--")}
 u = args.get("--username"); out = {}
 if op == "list-users": out = {"Users": [{"Username": k, "UserStatus": v["status"], "Enabled": True, "UserCreateDate": v["created"]} for k, v in st["users"].items()]}
+elif op == "list-users-in-group": out = {"Users": [{"Username": k} for k, v in st["users"].items() if args["--group-name"] in v["groups"]]}
 elif op == "admin-list-groups-for-user": out = {"Groups": [{"GroupName": g} for g in st["users"][u]["groups"]]}
 elif op == "admin-get-user":
     if u not in st["users"]: sys.stderr.write("UserNotFoundException"); sys.exit(254)

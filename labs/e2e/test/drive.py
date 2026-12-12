@@ -1,13 +1,22 @@
 from playwright.sync_api import sync_playwright
-import json, os, time
+import json, os, time, urllib.request, urllib.error
+def status(path, method="GET", **headers):
+    try: return urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:8080" + path, method=method, headers=headers)).status
+    except urllib.error.HTTPError as e: return e.code
 ok = []
 def check(name, cond): ok.append((name, bool(cond))); print(("PASS " if cond else "FAIL ") + name)
+check("guard: no header -> 403", status("/admin/users") == 403)
+check("guard: foreign origin -> 403", status("/admin/users", "POST", **{"X-Lab-Console": "1", "Origin": "http://evil.example"}) == 403)
+check("guard: rebinding host -> 403", status("/admin/users", **{"X-Lab-Console": "1", "Host": "evil.example:8080"}) == 403)
+check("guard: preflight not approved", status("/admin/users", "OPTIONS", Origin="http://evil.example") >= 400)
+check("guard: localhost host ok", status("/admin/users", **{"X-Lab-Console": "1", "Host": "localhost:8080"}) == 200)
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
     pg = b.new_page(); errs = []
     pg.on("pageerror", lambda e: errs.append(str(e)))
     pg.on("dialog", lambda d: d.accept())
-    pg.goto("http://localhost:8080/"); pg.wait_for_timeout(800)
+    pg.goto("http://127.0.0.1:8080/"); pg.wait_for_timeout(800)
+    check("127.0.0.1 moves to localhost", pg.url.startswith("http://localhost:8080/"))
     pg.fill("#newUser", "alice"); pg.select_option("#newTenant", "acme"); pg.click("#createUser"); pg.wait_for_timeout(1200)
     check("create shows password", "Created (tenant acme) alice" in pg.text_content("#newpw") and len(pg.text_content("#newpw code")) >= 12)
     check("user row with tenant", "acme" in pg.text_content("#userRows") and "CONFIRMED" in pg.text_content("#userRows"))

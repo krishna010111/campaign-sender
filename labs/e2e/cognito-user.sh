@@ -30,8 +30,9 @@ if aws cognito-idp admin-get-user --user-pool-id "$POOL" --username "$USER_NAME"
 else
   aws cognito-idp admin-create-user --user-pool-id "$POOL" --username "$USER_NAME" --message-action SUPPRESS >/dev/null
 fi
-# --permanent skips the "set a new password" challenge at first login.
-aws cognito-idp admin-set-user-password --user-pool-id "$POOL" --username "$USER_NAME" --password "$PW" --permanent
+# --permanent skips the "set a new password" challenge at first login. --password=<pw> in one
+# word: the password may start with "-", which the CLI would otherwise read as an option.
+aws cognito-idp admin-set-user-password --user-pool-id "$POOL" --username "$USER_NAME" "--password=$PW" --permanent
 aws cognito-idp admin-add-user-to-group --user-pool-id "$POOL" --username "$USER_NAME" --group-name "tenant-$TENANT"
 umask 077; echo "$PW" > ".logs/pw-$USER_NAME"
 echo "created $USER_NAME in tenant-$TENANT; password in .logs/pw-$USER_NAME"
