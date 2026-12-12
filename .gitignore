@@ -12,3 +12,4 @@ target/
 .kube/
 lab.env
 labs/e2e/ui/config.js
+__pycache__/
