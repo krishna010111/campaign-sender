@@ -34,8 +34,10 @@ print(f"{code:06d}")
 PY
 }
 
+# JSON, not the shorthand USERNAME=..,PASSWORD=..: a password may contain characters the
+# shorthand parser treats as syntax.
 resp=$(aws cognito-idp initiate-auth --client-id "$CLIENT" --auth-flow USER_PASSWORD_AUTH \
-  --auth-parameters "USERNAME=$USER_NAME,PASSWORD=$PW" --output json)
+  --auth-parameters "$(jq -nc --arg u "$USER_NAME" --arg p "$PW" '{USERNAME: $u, PASSWORD: $p}')" --output json)
 challenge=$(jq -r '.ChallengeName // empty' <<<"$resp")
 session=$(jq -r '.Session // empty' <<<"$resp")
 echo "password accepted; challenge: ${challenge:-none}"
@@ -52,6 +54,8 @@ case "$challenge" in
       --session "$(jq -r .Session <<<"$verify")" --challenge-responses "USERNAME=$USER_NAME" --output json)
     ;;
   SOFTWARE_TOKEN_MFA)
+    [[ -s "$SECRET_FILE" ]] || { echo "$USER_NAME already has an authenticator but $SECRET_FILE is gone:"
+      echo "delete the user (aws cognito-idp admin-delete-user) and run cognito-user.sh again"; exit 1; }
     resp=$(aws cognito-idp respond-to-auth-challenge --client-id "$CLIENT" --challenge-name SOFTWARE_TOKEN_MFA \
       --session "$session" --challenge-responses "USERNAME=$USER_NAME,SOFTWARE_TOKEN_MFA_CODE=$(totp)" --output json)
     ;;
@@ -59,6 +63,8 @@ case "$challenge" in
   *) echo "unexpected challenge $challenge"; exit 1 ;;
 esac
 
+jq -e '.AuthenticationResult.AccessToken' <<<"$resp" >/dev/null \
+  || { echo "no tokens in Cognito's answer:"; jq . <<<"$resp"; exit 1; }
 jq -r .AuthenticationResult.AccessToken <<<"$resp" > ".logs/token-$USER_NAME"
 jq -r .AuthenticationResult.IdToken <<<"$resp" > ".logs/idtoken-$USER_NAME"
 claims() { cut -d. -f2 "$1" | tr '_-' '/+' | awk '{s=$0; while (length(s) % 4) s = s "="; print s}' | base64 -d; }

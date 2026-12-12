@@ -25,6 +25,13 @@ check "the access token is accepted"              "$(code -H "Authorization: Bea
 check "CORS preflight works without a token"      "$(code -X OPTIONS -H 'Origin: http://localhost:8080' -H 'Access-Control-Request-Method: POST' "$API/campaigns")" 200
 
 echo "-- a campaign through the whole system"
+# The provider's duplicate counter covers everything since it started (stage 4 makes some on
+# purpose), so compare before and after this campaign instead of expecting 0.
+provider_dupes() {
+  kubectl -n tools exec deploy/redis-cli -- sh -c 'wget -qO- http://provider.campaign.svc.cluster.local:8081/stats' 2>/dev/null \
+    | jq -r '.duplicateDeliveries // empty'
+}
+dupes_before=$(provider_dupes)
 curl -s -X POST -H "Authorization: Bearer $AT" -H 'Content-Type: application/json' \
   -d '{"message":"e2e smoke test","audienceSize":300}' "$API/campaigns" > .logs/smoke-campaign.json
 ID=$(jq -r .id .logs/smoke-campaign.json)
@@ -36,8 +43,12 @@ for _ in $(seq 1 40); do
   sleep 6
 done
 check "campaign delivered (worker started, sent, recorded)" "$state" COMPLETED
-dupes=$(kubectl -n tools exec deploy/redis-cli -- sh -c 'wget -qO- http://provider.campaign.svc.cluster.local:8081/stats' 2>/dev/null | jq -r .duplicateDeliveries)
-check "no duplicate SMS" "$dupes" 0
+dupes_after=$(provider_dupes)
+if [[ -n "$dupes_before" && -n "$dupes_after" ]]; then
+  check "no duplicate SMS" "$((dupes_after - dupes_before))" 0
+else
+  check "no duplicate SMS (provider stats readable)" "unreadable" "a number"
+fi
 
 echo "-- Route 53 private zone"
 resolved=$(kubectl -n tools exec deploy/redis-cli -- nslookup api.campaign.internal 2>/dev/null | grep -c "$LB")

@@ -10,6 +10,12 @@
 #   make reset-data       wipe Redis + provider counters between experiments
 #   make down             destroy everything (optional: the lab is wiped anyway)
 #   make reset            forget local Terraform state (run at the start of every NEW lab)
+#
+# End-to-end lab (after make up STAGE=6):
+#   make auth             Cognito pool, hosted-UI domain, app clients, tenant groups
+#   make user login       Cognito user (LOGIN_USER=bob TENANT=globex) and a CLI login with TOTP MFA
+#   make edge             subnet tags, private zone, Kong + NLB, JWT consumer, Ingress, DNS record
+#   make smoke            end-to-end checks; make ui serves the browser login page on :8080
 
 SHELL       := /bin/bash
 REGION      ?= us-east-1
@@ -32,7 +38,7 @@ REDIS_HOST   = $(shell $(TF) -chdir=infra/10-eks output -json 2>/dev/null | jq -
 export AWS_REGION := $(REGION)
 export ANSIBLE_CONFIG := $(CURDIR)/ansible/ansible.cfg
 
-.PHONY: check ecr images eks up deploy forward unforward watch node-scaler reset-data down reset auth edge ui smoke
+.PHONY: check ecr images eks up deploy forward unforward watch node-scaler reset-data down reset auth user login edge ui smoke
 
 check:
 	@aws sts get-caller-identity --query '[Account,Arn]' --output text 2>/dev/null \
@@ -105,6 +111,12 @@ down: unforward
 auth:
 	$(TF) -chdir=infra/30-auth init -input=false -upgrade >/dev/null
 	$(TF) -chdir=infra/30-auth apply -input=false -auto-approve
+
+user:
+	TF=$(TF) labs/e2e/cognito-user.sh $(or $(LOGIN_USER),bob) $(or $(TENANT),globex)
+
+login:
+	TF=$(TF) labs/e2e/cognito-login.sh $(or $(LOGIN_USER),bob)
 
 edge:
 	TF=$(TF) labs/e2e/edge.sh $(or $(LOGIN_USER),bob)

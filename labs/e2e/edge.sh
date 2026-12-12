@@ -15,8 +15,11 @@ USER_NAME="${1:-bob}"
 ISSUER=$($TF -chdir=infra/30-auth output -raw issuer)
 
 echo ">> 1/5 subnet tags + private zone"
+# On a re-run, pass the load balancer we already know: applying without it would delete the
+# api.campaign.internal record until step 5 puts it back.
+KNOWN_LB=$(cat .logs/kong-lb 2>/dev/null || true)
 $TF -chdir=infra/35-edge init -input=false >/dev/null
-$TF -chdir=infra/35-edge apply -input=false -auto-approve >/dev/null
+$TF -chdir=infra/35-edge apply -input=false -auto-approve -var "kong_lb_hostname=$KNOWN_LB" >/dev/null
 
 echo ">> 2/5 Kong (Helm, ~2 min)"
 helm repo add kong https://charts.konghq.com --force-update >/dev/null

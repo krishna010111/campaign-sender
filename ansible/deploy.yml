@@ -28,7 +28,7 @@
           - region is defined
           - workers_asg is defined and workers_asg | length > 0
           - stage is defined and (stage | int) in stages
-        fail_msg: "Pass -e stage=1..5 registry=... image_tag=... cluster_name=... region=... workers_asg=... (or use make deploy STAGE=n)"
+        fail_msg: "Pass -e stage=1..6 registry=... image_tag=... cluster_name=... region=... workers_asg=... (or use make deploy STAGE=n)"
 
     - name: Stage
       ansible.builtin.debug:
