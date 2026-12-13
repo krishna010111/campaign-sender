@@ -38,7 +38,8 @@ docker rm -f "$NAME" >/dev/null 2>&1 || true
 # port (often the local java -jar experiments or docker compose) would make docker run fail.
 PORT_ARGS=()
 for port in 8080 8081; do
-  if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
+  # timeout: on some WSL network setups a connect to a closed port hangs instead of being refused.
+  if timeout 1 bash -c "exec 3<>/dev/tcp/127.0.0.1/$port" 2>/dev/null; then
     echo ">> port $port is busy on your Mac (lsof -nP -iTCP:$port -sTCP:LISTEN); not publishing it."
     echo "   The toolbox still works; only reaching that port from your Mac's browser/curl won't."
   else
