@@ -38,27 +38,36 @@
         <dependency>
             <groupId>software.amazon.awssdk</groupId>
             <artifactId>sns</artifactId>
-            <!-- one small HTTP client (url-connection-client below) instead of Apache + Netty -->
+            <!-- one small HTTP client (url-connection-client below) instead of Apache 4/5 + Netty.
+                 Since SDK 2.3x the default sync client is apache5-client: excluding only apache-client
+                 leaves two clients on the classpath. Check: mvn dependency:tree -Dincludes=software.amazon.awssdk -->
             <exclusions>
                 <exclusion><groupId>software.amazon.awssdk</groupId><artifactId>apache-client</artifactId></exclusion>
+                <exclusion><groupId>software.amazon.awssdk</groupId><artifactId>apache5-client</artifactId></exclusion>
                 <exclusion><groupId>software.amazon.awssdk</groupId><artifactId>netty-nio-client</artifactId></exclusion>
             </exclusions>
         </dependency>
         <dependency>
             <groupId>software.amazon.awssdk</groupId>
             <artifactId>sqs</artifactId>
-            <!-- one small HTTP client (url-connection-client below) instead of Apache + Netty -->
+            <!-- one small HTTP client (url-connection-client below) instead of Apache 4/5 + Netty.
+                 Since SDK 2.3x the default sync client is apache5-client: excluding only apache-client
+                 leaves two clients on the classpath. Check: mvn dependency:tree -Dincludes=software.amazon.awssdk -->
             <exclusions>
                 <exclusion><groupId>software.amazon.awssdk</groupId><artifactId>apache-client</artifactId></exclusion>
+                <exclusion><groupId>software.amazon.awssdk</groupId><artifactId>apache5-client</artifactId></exclusion>
                 <exclusion><groupId>software.amazon.awssdk</groupId><artifactId>netty-nio-client</artifactId></exclusion>
             </exclusions>
         </dependency>
         <dependency>
             <groupId>software.amazon.awssdk</groupId>
             <artifactId>sts</artifactId>
-            <!-- one small HTTP client (url-connection-client below) instead of Apache + Netty -->
+            <!-- one small HTTP client (url-connection-client below) instead of Apache 4/5 + Netty.
+                 Since SDK 2.3x the default sync client is apache5-client: excluding only apache-client
+                 leaves two clients on the classpath. Check: mvn dependency:tree -Dincludes=software.amazon.awssdk -->
             <exclusions>
                 <exclusion><groupId>software.amazon.awssdk</groupId><artifactId>apache-client</artifactId></exclusion>
+                <exclusion><groupId>software.amazon.awssdk</groupId><artifactId>apache5-client</artifactId></exclusion>
                 <exclusion><groupId>software.amazon.awssdk</groupId><artifactId>netty-nio-client</artifactId></exclusion>
             </exclusions>
         </dependency>
