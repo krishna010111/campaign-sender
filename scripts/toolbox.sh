@@ -18,6 +18,8 @@
 # them in ./lab.env (gitignored), one KEY=value per line. New lab = new keys = edit lab.env.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# Git Bash on Windows rewrites /work into C:/Program Files/Git/work; stop it. No effect elsewhere.
+export MSYS_NO_PATHCONV=1
 
 NAME=campaign-toolbox
 IMAGE="campaign-toolbox:$(git hash-object tools/Dockerfile | cut -c1-12)"
@@ -55,7 +57,7 @@ ENV_ARGS=(-e "AWS_REGION=${AWS_REGION:-us-east-1}")
 if [[ -f lab.env ]]; then
   if grep -qE '^AWS_[A-Z_]+=["'"'"' ]|[ "'"'"']$' lab.env; then
     echo ">> lab.env has quotes or spaces around a value. Docker keeps them as part of the key, so AWS"
-    echo "   will reject it. Write KEY=value with nothing else."
+    echo "   will reject it. Write KEY=value with nothing else (and LF line endings, not Windows CRLF)."
   fi
   ENV_ARGS+=(--env-file lab.env)
 else
@@ -67,6 +69,7 @@ exec docker run --rm ${TTY[@]+"${TTY[@]}"} --name "$NAME" \
   -v campaign-m2:/root/.m2 \
   "${ENV_ARGS[@]}" \
   -e KUBECONFIG=/work/.kube/config \
+  -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/work \
   -e PF_ADDRESS=0.0.0.0 \
   ${PORT_ARGS[@]+"${PORT_ARGS[@]}"} \
   "$IMAGE" "$@"

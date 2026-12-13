@@ -1,0 +1,6 @@
+# Scripts run inside a Linux container: keep LF line endings even on a Windows checkout
+# (CRLF gives "bash\r: No such file or directory" and AWS keys with a hidden \r).
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.jar binary
