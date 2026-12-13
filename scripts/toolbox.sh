@@ -37,7 +37,14 @@ docker rm -f "$NAME" >/dev/null 2>&1 || true
 # Publish 8080/8081 (for `make forward`) only if they are free on your Mac. Something else on the
 # port (often the local java -jar experiments or docker compose) would make docker run fail.
 PORT_ARGS=()
+# TOOLBOX_NET=host: share the host's network instead of Docker's bridge. Fixes "connection reset
+# by peer" on uploads/downloads with Docker Engine inside WSL2. Ports need no publishing then:
+# whatever listens in the container listens on the host (and Windows reaches it as localhost).
+if [[ "${TOOLBOX_NET:-}" == host ]]; then
+  PORT_ARGS=(--network host)
+fi
 for port in 8080 8081; do
+  [[ "${TOOLBOX_NET:-}" == host ]] && break
   # timeout: on some WSL network setups a connect to a closed port hangs instead of being refused.
   if timeout 1 bash -c "exec 3<>/dev/tcp/127.0.0.1/$port" 2>/dev/null; then
     echo ">> port $port is busy on your Mac (lsof -nP -iTCP:$port -sTCP:LISTEN); not publishing it."
