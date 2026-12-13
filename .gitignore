@@ -13,3 +13,6 @@ target/
 lab.env
 labs/e2e/ui/config.js
 __pycache__/
+
+# Terraform provider cache shared by all layers (scripts/toolbox.sh)
+.tfcache/

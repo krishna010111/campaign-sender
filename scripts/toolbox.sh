@@ -65,11 +65,13 @@ else
   ENV_ARGS+=(-e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e AWS_SESSION_TOKEN)
 fi
 
+mkdir -p .tfcache   # one copy of the AWS provider (~100 MB) shared by every infra/ layer
 exec docker run --rm ${TTY[@]+"${TTY[@]}"} --name "$NAME" \
   -v "$PWD":/work -w /work \
   -v campaign-m2:/root/.m2 \
   "${ENV_ARGS[@]}" \
   -e KUBECONFIG=/work/.kube/config \
+  -e TF_PLUGIN_CACHE_DIR=/work/.tfcache -e TF_PLUGIN_CACHE_MAY_BREAK_DEPENDENCY_LOCK_FILE=true \
   -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/work \
   -e PF_ADDRESS=0.0.0.0 \
   ${PORT_ARGS[@]+"${PORT_ARGS[@]}"} \
