@@ -89,7 +89,14 @@ deploy:
 # SNS topic + SQS work/dead-letter/audit queues (infra/40-queue). IRSA=true adds per-pod roles.
 queue:
 	$(TF) -chdir=infra/40-queue init -input=false -upgrade >/dev/null
-	$(TF) -chdir=infra/40-queue apply -input=false -auto-approve -var irsa=$(IRSA) -var cluster_name=$(CLUSTER) -var region=$(REGION)
+	@# IRSA=true: reuse the cluster's OIDC provider if another layer (infra/20-lab30) already made it;
+	@# creating a second one fails with EntityAlreadyExists. Keep it if this layer created it.
+	@oidc=true; \
+	if [ "$(IRSA)" = true ] && ! $(TF) -chdir=infra/40-queue state list 2>/dev/null | grep -q '^aws_iam_openid_connect_provider.cluster'; then \
+	  id=$$(aws eks describe-cluster --name $(CLUSTER) --region $(REGION) --query cluster.identity.oidc.issuer --output text | sed 's#.*/##'); \
+	  [ -n "$$id" ] && aws iam list-open-id-connect-providers --output text | grep -q "/id/$$id" && { oidc=false; echo "OIDC provider exists: reusing it"; }; \
+	fi; \
+	$(TF) -chdir=infra/40-queue apply -input=false -auto-approve -var irsa=$(IRSA) -var create_oidc_provider=$$oidc -var cluster_name=$(CLUSTER) -var region=$(REGION)
 
 forward: unforward
 	@mkdir -p .logs

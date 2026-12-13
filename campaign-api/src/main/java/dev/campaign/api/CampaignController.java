@@ -4,6 +4,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -17,7 +18,8 @@ import org.springframework.web.bind.annotation.RestController;
 public class CampaignController {
 
     public record CreateCampaign(
-            @NotBlank String message,
+            // 1600 chars = 10 SMS segments. Also keeps 10 batches under SNS PublishBatch's 256 KiB.
+            @NotBlank @Size(max = 1600) String message,
             @Min(1) @Max(100_000) int audienceSize,
             @Min(1) @Max(1_000) Integer batchSize) {}
 

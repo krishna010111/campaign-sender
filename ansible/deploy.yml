@@ -184,6 +184,17 @@
         namespace: "{{ item }}"
       loop: "{{ ['workers', 'campaign'] if not (q_sqs | bool) else (['campaign'] if q_irsa | bool else []) }}"
 
+    # 50-scaledobject renders this only in QUEUE=sqs; going back to redis would leave it behind,
+    # pointing at the Secret deleted above.
+    - name: Remove the SQS TriggerAuthentication (QUEUE=redis)
+      kubernetes.core.k8s:
+        state: absent
+        api_version: keda.sh/v1alpha1
+        kind: TriggerAuthentication
+        name: aws-queue-creds
+        namespace: workers
+      when: not (q_sqs | bool)
+
     - name: Apply provider, api, worker, redis-cli
       kubernetes.core.k8s:
         state: present

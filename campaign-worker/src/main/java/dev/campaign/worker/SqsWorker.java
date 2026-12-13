@@ -1,5 +1,6 @@
 package dev.campaign.worker;
 
+import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -7,6 +8,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import software.amazon.awssdk.core.exception.SdkException;
 import software.amazon.awssdk.services.sqs.SqsClient;
 import software.amazon.awssdk.services.sqs.model.Message;
 import software.amazon.awssdk.services.sqs.model.MessageSystemAttributeName;
@@ -79,13 +81,29 @@ final class SqsWorker {
         long batches = 0;
         try {
             while (running.getAsBoolean()) {
-                var messages = sqs.receiveMessage(b -> b
-                        .queueUrl(cfg.sqsQueueUrl())
-                        .maxNumberOfMessages(1)   // one batch at a time: the lease covers exactly what we hold
-                        .waitTimeSeconds(WAIT_SECONDS)
-                        .messageSystemAttributeNames(MessageSystemAttributeName.APPROXIMATE_RECEIVE_COUNT))
-                        .messages();
+                List<Message> messages;
+                try {
+                    messages = sqs.receiveMessage(b -> b
+                            .queueUrl(cfg.sqsQueueUrl())
+                            .maxNumberOfMessages(1)   // one batch at a time: the lease covers exactly what we hold
+                            .waitTimeSeconds(WAIT_SECONDS)
+                            .messageSystemAttributeNames(MessageSystemAttributeName.APPROXIMATE_RECEIVE_COUNT))
+                            .messages();
+                } catch (SdkException e) {
+                    // Network blip, throttling, expired keys. Nothing is held yet, so nothing is lost:
+                    // wait and poll again instead of crashing the pod. (Expired keys keep failing here;
+                    // the log says so every 5 s.)
+                    log.warn("receive failed, retrying in 5 s: {}", e.toString());
+                    Thread.sleep(5000);
+                    continue;
+                }
                 for (Message m : messages) {
+                    if (!running.getAsBoolean() && cfg.reliable()) {
+                        // SIGTERM arrived during the long poll. Don't start a batch we may not finish
+                        // before SIGKILL: hand it straight back (visible again now, not in 60 s).
+                        release(m);
+                        continue;
+                    }
                     if (handle(m)) {
                         batches++;
                     }
@@ -141,6 +159,16 @@ final class SqsWorker {
                 log.warn("could not extend the lease on {}: {}", m.messageId(), e.toString());
             }
         }, every, every, TimeUnit.SECONDS);
+    }
+
+    private void release(Message m) {
+        try {
+            sqs.changeMessageVisibility(b -> b.queueUrl(cfg.sqsQueueUrl())
+                    .receiptHandle(m.receiptHandle()).visibilityTimeout(0));
+            log.info("shutting down: released message {} back to the queue", m.messageId());
+        } catch (RuntimeException e) {
+            log.warn("could not release {}; it comes back after the visibility timeout: {}", m.messageId(), e.toString());
+        }
     }
 
     private void delete(Message m) {
