@@ -1,0 +1,49 @@
+# Rebuilds flash-sale/results/<run>/REPORT.md (+ charts) every time the lab runner pushes results.
+# The runner pushes after setup and after every phase, so the report grows while the lab runs and
+# is complete a few minutes after the last phase. Pushes made with GITHUB_TOKEN (this job's own
+# commit) don't trigger workflows, so there is no loop.
+name: flash-sale-report
+
+on:
+  push:
+    branches: [flash-sale]
+    paths: ["flash-sale/results/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: flash-sale-report
+  cancel-in-progress: false
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: flash-sale
+          fetch-depth: 1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install "matplotlib>=3.9,<4"
+      - name: Build the reports
+        run: |
+          for d in flash-sale/results/*/; do
+            [ -f "$d/run.json" ] || continue
+            python3 flash-sale/report/make_report.py "$d" || echo "report failed for $d"
+          done
+      - name: Commit and push
+        run: |
+          git config user.name "flash-sale report"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A flash-sale/results
+          git diff --cached --quiet && { echo "no changes"; exit 0; }
+          git commit -q -m "report: rebuild from latest results"
+          for i in 1 2 3 4 5; do
+            git pull -q --rebase origin flash-sale && git push -q origin HEAD:flash-sale && exit 0
+            sleep $((i * 5))
+          done
+          exit 1

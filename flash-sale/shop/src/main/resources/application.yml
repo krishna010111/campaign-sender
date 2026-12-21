@@ -1,0 +1,53 @@
+server:
+  port: 8080
+  tomcat:
+    # Classic thread-per-request: 200 threads, then up to 100 connections wait in the accept
+    # queue. Thread exhaustion is one of the symptoms the lab wants you to see, so no virtual threads.
+    threads:
+      max: 200
+    accept-count: 100
+    mbeanregistry:
+      enabled: true   # exposes tomcat_threads_busy_threads in /actuator/prometheus
+
+spring:
+  application:
+    name: shop
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:5432/shop
+    username: ${DB_USER:shop}
+    password: ${DB_PASSWORD:shop}
+    hikari:
+      pool-name: shop
+      # Starting values only. The runtime flags (dbPoolSize, dbConnTimeoutMs) resize the pool
+      # while the app runs: see FlagsService.
+      maximum-pool-size: ${DB_POOL_SIZE:8}
+      connection-timeout: ${DB_CONN_TIMEOUT_MS:1000}
+      # Don't crash-loop when Postgres refuses connections ("too many clients"): keep running
+      # and keep failing requests, so the symptom is visible in the metrics instead of a restart.
+      initialization-fail-timeout: -1
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      timeout: 2s
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  health:
+    # Readiness must not depend on Postgres or Redis: when the database is overloaded we want
+    # the pods to stay in the Service and show the errors, not disappear from the load balancer.
+    db:
+      enabled: false
+    redis:
+      enabled: false
+
+shop:
+  admin-token: ${ADMIN_TOKEN:lab}
+  flags-key: shop:flags

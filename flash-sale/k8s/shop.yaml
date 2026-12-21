@@ -1,0 +1,96 @@
+# Rendered by runner/run.sh with envsubst: ${IMAGE} ${DB_HOST} ${REDIS_HOST}
+# Playground limits shape this file: <=3 pods per namespace, <=256m CPU / 512Mi per pod.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: shop
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shop
+  namespace: shop
+  labels: { app: shop }
+spec:
+  replicas: 3
+  # Recreate, never rolling: a rolling update needs a 4th pod, and the namespace allows 3.
+  # The lab never redeploys anyway; every experiment is a runtime flag.
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app: shop }
+  template:
+    metadata:
+      labels: { app: shop }
+    spec:
+      nodeSelector: { role: app }
+      tolerations:
+        - { key: dedicated, operator: Equal, value: app, effect: NoSchedule }
+      # One shop pod per app node, so more pods means more nodes (scenario 6 shows the node wait).
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels: { app: shop }
+              topologyKey: kubernetes.io/hostname
+      terminationGracePeriodSeconds: 20
+      containers:
+        - name: shop
+          image: ${IMAGE}
+          ports:
+            - { name: http, containerPort: 8080 }
+          env:
+            - { name: DB_HOST, value: "${DB_HOST}" }
+            - { name: DB_USER, value: shop }
+            - name: DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: shop-db, key: password } }
+            - { name: REDIS_HOST, value: "${REDIS_HOST}" }
+          resources:
+            requests: { cpu: 250m, memory: 512Mi }
+            limits: { cpu: 250m, memory: 512Mi }
+          # At 250m CPU, Spring Boot needs ~60 s to start (measured). The startup probe allows 3 min;
+          # liveness only begins after it passes.
+          startupProbe:
+            httpGet: { path: /actuator/health/liveness, port: http }
+            periodSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            httpGet: { path: /actuator/health/readiness, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 2
+          # Lenient on purpose: under overload a strict liveness probe kills busy pods, which makes
+          # things worse (a symptom you may still see in scenario 7: watch the restart count).
+          livenessProbe:
+            httpGet: { path: /actuator/health/liveness, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: shop
+  namespace: shop
+spec:
+  type: NodePort
+  selector: { app: shop }
+  ports:
+    - { port: 80, targetPort: http, nodePort: 30080 }
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: shop
+  namespace: shop
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: shop }
+  minReplicas: 3
+  maxReplicas: 3
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: { type: Utilization, averageUtilization: 50 }
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 0   # lets the runner reset to 1 pod quickly between experiments
