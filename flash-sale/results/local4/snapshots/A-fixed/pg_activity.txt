@@ -1,5 +1,0 @@
- state | wait_event_type | wait_event | count | max_s |                                   sample_query                                   
--------+-----------------+------------+-------+-------+----------------------------------------------------------------------------------
- idle  | Client          | ClientRead |     8 | 76.39 | SELECT id, name, price_cents, stock FROM products WHERE category_id = $1 ORDER B
-(1 row)
-

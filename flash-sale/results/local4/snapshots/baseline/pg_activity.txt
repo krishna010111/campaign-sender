@@ -1,5 +1,0 @@
- state | wait_event_type | wait_event | count | max_s |                  sample_query                   
--------+-----------------+------------+-------+-------+-------------------------------------------------
- idle  | Client          | ClientRead |     8 | 81.28 | SET application_name = 'PostgreSQL JDBC Driver'
-(1 row)
-
