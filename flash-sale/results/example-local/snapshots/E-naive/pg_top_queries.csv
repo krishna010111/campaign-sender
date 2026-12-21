@@ -1,0 +1,17 @@
+calls,total_ms,mean_ms,max_ms,rows,query
+1640,194044.9,118.32,328.3,15132,SELECT id, status, total_cents, created_at FROM orders WHERE customer_id = $1 ORDER BY created_at DESC LIMIT $2
+9582,5149.9,0.54,33.4,13513,SELECT product_id, qty, price_cents FROM order_items WHERE order_id = $1
+280,767.6,2.74,33.6,1400,SELECT rating, count(*) AS n FROM reviews WHERE product_id = $1 GROUP BY rating ORDER BY rating
+12840,187.7,0.01,13.4,12840,SELECT name FROM products WHERE id = $1
+269,15.5,0.06,0.2,5380,SELECT id, customer_id, rating, title, body, created_at FROM reviews WHERE product_id = $1 ORDER BY created_at DESC LIMIT $2
+13,15.3,1.18,3.7,13,SELECT (SELECT count(*) FROM pg_stat_activity WHERE backend_type = $1), (SELECT count(*) FROM pg_stat_activity WHERE backend_type = $2 AND state = $3), (SELE
+100,13.3,0.13,5.2,100,UPDATE products SET stock = stock - $1 WHERE id = $2 AND stock >= $3 RETURNING price_cents
+288,10.7,0.04,0.5,288,SELECT id, category_id, name, description, price_cents, stock, attributes::text AS attributes FROM products WHERE id = $1
+58,10.7,0.18,1.7,960,SELECT id, name, price_cents, stock FROM products WHERE category_id = $1 ORDER BY id LIMIT $3 OFFSET $2
+266,9.6,0.04,0.3,2128,SELECT id, name, price_cents FROM products WHERE category_id = $1 AND id <> $2 ORDER BY price_cents LIMIT $3
+100,6.4,0.06,2.3,100,INSERT INTO orders (customer_id, status, total_cents) VALUES ($1, $3, $2) RETURNING id
+1,5.1,5.09,5.1,1000,UPDATE products SET stock = CASE WHEN id = $1 THEN $2 ELSE $3 END
+1,3.0,3.01,3.0,0,DROP INDEX IF EXISTS orders_customer_idx
+100,3.0,0.03,0.5,100,INSERT INTO order_items (order_id, product_id, qty, price_cents) VALUES ($1, $2, $3, $4)
+1,0.6,0.62,0.6,0,EXPLAIN (ANALYZE, BUFFERS) SELECT id, status, total_cents, created_at FROM orders WHERE customer_id = $1 ORDER BY created_at DESC LIMIT $2
+(15 rows)

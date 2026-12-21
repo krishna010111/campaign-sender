@@ -1,0 +1,36 @@
+{
+ "run_id": "example-local",
+ "status": "complete",
+ "started": 1797883306,
+ "deadline": 1797894106,
+ "updated": 1797883962,
+ "kubernetes_version": "",
+ "image": "",
+ "postgres_image": "",
+ "redis_image": "",
+ "redis_cpus": "0.35",
+ "rates": {
+  "base": 15,
+  "A": 100,
+  "B": 450,
+  "C": 100,
+  "D": 85,
+  "E": 60
+ },
+ "shape_s": {
+  "pre": 5,
+  "ramp": 5,
+  "post": 10,
+  "hold": {
+   "A": 60,
+   "B": 270,
+   "C": 130,
+   "D": 120,
+   "E": 30
+  }
+ },
+ "recent_seed": 3000,
+ "done": "baseline A-naive A-fixed D-naive D-fixed E-naive E-fixed ",
+ "skipped": "",
+ "note": "Example only: produced by a local test of the runner before any lab, with ONE shop pod (250m CPU) on a 2-core machine, Postgres and Redis on the same machine, short phases and lower rates, and no Kubernetes (so scenario B and C were not run). It shows what the report looks like; the numbers are not the lab's."
+}

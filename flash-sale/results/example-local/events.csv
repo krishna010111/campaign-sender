@@ -1,0 +1,39 @@
+ts,phase,event
+1797883307,setup,reset (redis flushed, recent:1 reseeded, stock restored)
+1797883307,setup,flags localCache=true localCacheMs=1000 recentMode=bounded viewsMode=batched cacheTtlSec=30 ttlJitter=true singleFlight=true staleWhileRevalidate=true dbPoolSize=8 dbConnTimeoutMs=1000 inventoryMode=atomic paymentLatencyMs=40 ordersQuery=join maxInFlight=0 paymentTimeoutMs=1000 paymentMaxConcurrent=50
+1797883311,baseline,phase-start baseline
+1797883341,baseline,phase-end baseline
+1797883342,gap,reset (redis flushed, recent:1 reseeded, stock restored)
+1797883342,gap,flags localCache=true localCacheMs=1000 recentMode=bounded viewsMode=batched cacheTtlSec=30 ttlJitter=true singleFlight=true staleWhileRevalidate=true dbPoolSize=8 dbConnTimeoutMs=1000 inventoryMode=atomic paymentLatencyMs=40 ordersQuery=join maxInFlight=0 paymentTimeoutMs=1000 paymentMaxConcurrent=50 localCache=false recentMode=all viewsMode=perRequest ttlJitter=false singleFlight=false staleWhileRevalidate=false
+1797883346,A-naive,phase-start A-naive
+1797883431,A-naive,phase-end A-naive (k6 exit 0)
+1797883432,gap,reset (redis flushed, recent:1 reseeded, stock restored)
+1797883432,gap,flags localCache=true localCacheMs=1000 recentMode=bounded viewsMode=batched cacheTtlSec=30 ttlJitter=true singleFlight=true staleWhileRevalidate=true dbPoolSize=8 dbConnTimeoutMs=1000 inventoryMode=atomic paymentLatencyMs=40 ordersQuery=join maxInFlight=0 paymentTimeoutMs=1000 paymentMaxConcurrent=50
+1797883436,A-fixed,phase-start A-fixed
+1797883521,A-fixed,phase-end A-fixed (k6 exit 0)
+1797883522,gap,reset (redis flushed, recent:1 reseeded, stock restored)
+1797883522,gap,flags localCache=true localCacheMs=1000 recentMode=bounded viewsMode=batched cacheTtlSec=30 ttlJitter=true singleFlight=true staleWhileRevalidate=true dbPoolSize=8 dbConnTimeoutMs=1000 inventoryMode=atomic paymentLatencyMs=40 ordersQuery=join maxInFlight=0 paymentTimeoutMs=1000 paymentMaxConcurrent=50 paymentTimeoutMs=0 paymentMaxConcurrent=0 maxInFlight=0
+1797883526,D-naive,phase-start D-naive
+1797883576,D-naive,brownout-start payment 2500ms
+1797883576,D-naive,flags paymentLatencyMs=2500
+1797883640,D-naive,brownout-end
+1797883641,D-naive,flags paymentLatencyMs=40
+1797883680,D-naive,phase-end D-naive (k6 exit 0)
+1797883681,gap,reset (redis flushed, recent:1 reseeded, stock restored)
+1797883681,gap,flags localCache=true localCacheMs=1000 recentMode=bounded viewsMode=batched cacheTtlSec=30 ttlJitter=true singleFlight=true staleWhileRevalidate=true dbPoolSize=8 dbConnTimeoutMs=1000 inventoryMode=atomic paymentLatencyMs=40 ordersQuery=join maxInFlight=0 paymentTimeoutMs=1000 paymentMaxConcurrent=50 paymentTimeoutMs=800 paymentMaxConcurrent=40 maxInFlight=150
+1797883685,D-fixed,phase-start D-fixed
+1797883735,D-fixed,brownout-start payment 2500ms
+1797883735,D-fixed,flags paymentLatencyMs=2500
+1797883799,D-fixed,brownout-end
+1797883799,D-fixed,flags paymentLatencyMs=40
+1797883830,D-fixed,phase-end D-fixed (k6 exit 0)
+1797883831,gap,flags paymentLatencyMs=40
+1797883835,gap,reset (redis flushed, recent:1 reseeded, stock restored)
+1797883835,gap,flags localCache=true localCacheMs=1000 recentMode=bounded viewsMode=batched cacheTtlSec=30 ttlJitter=true singleFlight=true staleWhileRevalidate=true dbPoolSize=8 dbConnTimeoutMs=1000 inventoryMode=atomic paymentLatencyMs=40 ordersQuery=join maxInFlight=0 paymentTimeoutMs=1000 paymentMaxConcurrent=50 ordersQuery=nplus1
+1797883839,E-naive,phase-start E-naive
+1797883895,E-naive,phase-end E-naive (k6 exit 0)
+1797883896,gap,reset (redis flushed, recent:1 reseeded, stock restored)
+1797883896,gap,flags localCache=true localCacheMs=1000 recentMode=bounded viewsMode=batched cacheTtlSec=30 ttlJitter=true singleFlight=true staleWhileRevalidate=true dbPoolSize=8 dbConnTimeoutMs=1000 inventoryMode=atomic paymentLatencyMs=40 ordersQuery=join maxInFlight=0 paymentTimeoutMs=1000 paymentMaxConcurrent=50
+1797883900,gap,index created: orders (customer_id, created_at DESC)
+1797883900,E-fixed,phase-start E-fixed
+1797883955,E-fixed,phase-end E-fixed (k6 exit 0)

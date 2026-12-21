@@ -1,0 +1,6 @@
+        state        | wait_event_type | wait_event | count | max_s |                                   sample_query                                   
+---------------------+-----------------+------------+-------+-------+----------------------------------------------------------------------------------
+ idle                | Client          | ClientRead |     4 |  0.03 | COMMIT
+ idle in transaction | Client          | ClientRead |     4 |  0.03 | INSERT INTO order_items (order_id, product_id, qty, price_cents) VALUES ($1, $2,
+(2 rows)
+

@@ -1,0 +1,1 @@
+# Error and warning lines from all shop pods in the last 85s, grouped (count, message).

@@ -1,0 +1,5 @@
+ state | wait_event_type | wait_event | count | max_s |              sample_query               
+-------+-----------------+------------+-------+-------+-----------------------------------------
+ idle  | Client          | ClientRead |     8 | 11.52 | SELECT name FROM products WHERE id = $1
+(1 row)
+

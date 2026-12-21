@@ -1,0 +1,66 @@
+20:01:46 published: runner started
+20:01:47 published: setup done
+20:01:47 event: reset (redis flushed, recent:1 reseeded, stock restored)
+20:01:47 event: flags localCache=true localCacheMs=1000 recentMode=bounded viewsMode=batched cacheTtlSec=30 ttlJitter=true singleFlight=true staleWhileRevalidate=true dbPoolSize=8 dbConnTimeoutMs=1000 inventoryMode=atomic paymentLatencyMs=40 ordersQuery=join maxInFlight=0 paymentTimeoutMs=1000 paymentMaxConcurrent=50
+20:01:51 event: phase-start baseline
+20:02:21 event: phase-end baseline
+k6agg: baseline: 451 requests
+20:02:21 snapshot baseline done
+20:02:22 published: baseline
+20:02:22 === experiment A (179 min left)
+20:02:22 event: reset (redis flushed, recent:1 reseeded, stock restored)
+20:02:22 event: flags localCache=true localCacheMs=1000 recentMode=bounded viewsMode=batched cacheTtlSec=30 ttlJitter=true singleFlight=true staleWhileRevalidate=true dbPoolSize=8 dbConnTimeoutMs=1000 inventoryMode=atomic paymentLatencyMs=40 ordersQuery=join maxInFlight=0 paymentTimeoutMs=1000 paymentMaxConcurrent=50 localCache=false recentMode=all viewsMode=perRequest ttlJitter=false singleFlight=false staleWhileRevalidate=false
+20:02:26 event: phase-start A-naive
+20:03:51 event: phase-end A-naive (k6 exit 0)
+k6agg: A-naive: 7776 requests
+20:03:52 snapshot A-naive done
+20:03:52 published: A-naive
+20:03:52 event: reset (redis flushed, recent:1 reseeded, stock restored)
+20:03:52 event: flags localCache=true localCacheMs=1000 recentMode=bounded viewsMode=batched cacheTtlSec=30 ttlJitter=true singleFlight=true staleWhileRevalidate=true dbPoolSize=8 dbConnTimeoutMs=1000 inventoryMode=atomic paymentLatencyMs=40 ordersQuery=join maxInFlight=0 paymentTimeoutMs=1000 paymentMaxConcurrent=50
+20:03:56 event: phase-start A-fixed
+20:05:21 event: phase-end A-fixed (k6 exit 0)
+k6agg: A-fixed: 7776 requests
+20:05:22 snapshot A-fixed done
+20:05:22 published: A-fixed
+20:05:22 === experiment D (176 min left)
+20:05:22 event: reset (redis flushed, recent:1 reseeded, stock restored)
+20:05:22 event: flags localCache=true localCacheMs=1000 recentMode=bounded viewsMode=batched cacheTtlSec=30 ttlJitter=true singleFlight=true staleWhileRevalidate=true dbPoolSize=8 dbConnTimeoutMs=1000 inventoryMode=atomic paymentLatencyMs=40 ordersQuery=join maxInFlight=0 paymentTimeoutMs=1000 paymentMaxConcurrent=50 paymentTimeoutMs=0 paymentMaxConcurrent=0 maxInFlight=0
+20:05:26 event: phase-start D-naive
+20:06:16 event: brownout-start payment 2500ms
+20:06:16 event: flags paymentLatencyMs=2500
+20:07:20 event: brownout-end
+20:07:21 event: flags paymentLatencyMs=40
+20:08:00 event: phase-end D-naive (k6 exit 0)
+20:08:00 snapshot D-naive done
+20:08:01 published: D-naive
+20:08:01 event: reset (redis flushed, recent:1 reseeded, stock restored)
+20:08:01 event: flags localCache=true localCacheMs=1000 recentMode=bounded viewsMode=batched cacheTtlSec=30 ttlJitter=true singleFlight=true staleWhileRevalidate=true dbPoolSize=8 dbConnTimeoutMs=1000 inventoryMode=atomic paymentLatencyMs=40 ordersQuery=join maxInFlight=0 paymentTimeoutMs=1000 paymentMaxConcurrent=50 paymentTimeoutMs=800 paymentMaxConcurrent=40 maxInFlight=150
+k6agg: D-naive: 34153 requests
+20:08:05 event: phase-start D-fixed
+20:08:55 event: brownout-start payment 2500ms
+20:08:55 event: flags paymentLatencyMs=2500
+20:09:59 event: brownout-end
+20:09:59 event: flags paymentLatencyMs=40
+20:10:30 event: phase-end D-fixed (k6 exit 0)
+20:10:31 snapshot D-fixed done
+k6agg: D-fixed: 14133 requests
+20:10:31 published: D-fixed
+20:10:31 event: flags paymentLatencyMs=40
+20:10:35 === experiment E (171 min left)
+20:10:35 event: reset (redis flushed, recent:1 reseeded, stock restored)
+20:10:35 event: flags localCache=true localCacheMs=1000 recentMode=bounded viewsMode=batched cacheTtlSec=30 ttlJitter=true singleFlight=true staleWhileRevalidate=true dbPoolSize=8 dbConnTimeoutMs=1000 inventoryMode=atomic paymentLatencyMs=40 ordersQuery=join maxInFlight=0 paymentTimeoutMs=1000 paymentMaxConcurrent=50 ordersQuery=nplus1
+20:10:39 event: phase-start E-naive
+20:11:35 event: phase-end E-naive (k6 exit 0)
+k6agg: E-naive: 2917 requests
+20:11:35 snapshot E-naive done
+20:11:36 published: E-naive
+20:11:36 event: reset (redis flushed, recent:1 reseeded, stock restored)
+20:11:36 event: flags localCache=true localCacheMs=1000 recentMode=bounded viewsMode=batched cacheTtlSec=30 ttlJitter=true singleFlight=true staleWhileRevalidate=true dbPoolSize=8 dbConnTimeoutMs=1000 inventoryMode=atomic paymentLatencyMs=40 ordersQuery=join maxInFlight=0 paymentTimeoutMs=1000 paymentMaxConcurrent=50
+20:11:40 event: index created: orders (customer_id, created_at DESC)
+20:11:40 event: phase-start E-fixed
+20:12:35 event: phase-end E-fixed (k6 exit 0)
+k6agg: E-fixed: 2926 requests
+20:12:36 snapshot E-fixed done
+20:12:36 published: E-fixed
+20:12:36 all experiments finished, 169 min left
+20:12:42 published: run finished (exit 0)

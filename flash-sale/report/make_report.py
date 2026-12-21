@@ -580,6 +580,8 @@ def main():
     rid = META.get("run_id", os.path.basename(os.path.abspath(D)))
     status = META.get("status", "unknown")
     md.append(f"# Flash-sale lab report: run {rid}\n")
+    if META.get("note"):
+        md.append(f"> **Note:** {META['note']}\n")
     if read_text("FAILED.md"):
         md.append("> **Setup failed**, so the experiments did not run. Details:\n")
         md.append(read_text("FAILED.md"))

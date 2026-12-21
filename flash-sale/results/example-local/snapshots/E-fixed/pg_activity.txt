@@ -1,0 +1,5 @@
+ state | wait_event_type | wait_event | count | max_s |                                   sample_query                                   
+-------+-----------------+------------+-------+-------+----------------------------------------------------------------------------------
+ idle  | Client          | ClientRead |     8 | 13.04 | SELECT o.id, o.status, o.total_cents, o.created_at, i.product_id, i.qty, i.price
+(1 row)
+

@@ -1,0 +1,11 @@
+# pods
+runner/snapshot.sh: line 50: kubectl: command not found
+
+# hpa
+runner/snapshot.sh: line 51: kubectl: command not found
+
+# nodes
+runner/snapshot.sh: line 52: kubectl: command not found
+
+# events (shop namespace, newest last)
+runner/snapshot.sh: line 53: kubectl: command not found
