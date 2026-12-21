@@ -255,8 +255,9 @@ SCENARIOS = {
         "look": [
             "Redis: `redis-cli --hotkeys` (needs an LFU eviction policy), `redis-cli --bigkeys`, `SLOWLOG GET 10`, "
             "`INFO commandstats` (which command eats the CPU), `--latency` from a client.",
-            "Redis CPU close to its limit while app pods are fine = Redis is the bottleneck. Watch `instantaneous_ops_per_sec` "
-            "and `instantaneous_output_kbps` (a big key shows up as bandwidth, not ops).",
+            "Who saturates first? Redis CPU near its limit while app pods are fine = Redis is the bottleneck; app CPU at 100% "
+            "while Redis idles = the clients pay for the big key (decoding thousands of elements per request). Watch "
+            "`instantaneous_ops_per_sec` and `instantaneous_output_kbps`: a big key shows up as bandwidth, not ops.",
             "Stampede: a sawtooth in Postgres queries/s and in p99 latency, one tooth per TTL; `pg_stat_statements` shows the "
             "rebuild queries (rating histogram) with a huge call count.",
         ],
@@ -374,6 +375,10 @@ def mean_at_peak(rows, col, phase):
 
 def symptoms_A(lines):
     n, f = "A-naive", "A-fixed"
+    lines.append(f"- **App pods' CPU** (100% = their 250m limit): average at peak {fmt(mean_at_peak(APP, 'cpu_avg_pct', n), '%')} naive vs "
+                 f"{fmt(mean_at_peak(APP, 'cpu_avg_pct', f), '%')} fixed; busy Tomcat threads peak {fmt(peak(APP, 'threads_busy', n))} vs "
+                 f"{fmt(peak(APP, 'threads_busy', f))}; pods that stopped answering the metrics scrape: {fmt(peak(APP, 'scrape_fail', n))} vs "
+                 f"{fmt(peak(APP, 'scrape_fail', f))}. A big key costs the *clients* too: every request decodes the whole list.")
     lines.append(f"- **Redis CPU** (limit: {META.get('redis_cpus', '?')} of a core = {float(META.get('redis_cpus', 1)) * 100:.0f}%): "
                  f"peak {fmt(peak(REDIS, 'cpu_pct', n), '%')} naive vs {fmt(peak(REDIS, 'cpu_pct', f), '%')} fixed; "
                  f"average at peak load {fmt(mean_at_peak(REDIS, 'cpu_pct', n), '%')} vs {fmt(mean_at_peak(REDIS, 'cpu_pct', f), '%')}.")
@@ -388,8 +393,9 @@ def symptoms_A(lines):
     slow_n = sum(1 for r in read_csv("redis_slowlog.csv") if r["phase"] == n)
     slow_f = sum(1 for r in read_csv("redis_slowlog.csv") if r["phase"] == f)
     lines.append(f"- **Redis SLOWLOG (commands over 1 ms):** {slow_n:,} naive vs {slow_f:,} fixed.")
-    lines.append(f"- **Rebuilds from Postgres (stampede):** peak {fmt(peak(APP, 'rebuilds_s', n), '/s', 1)} naive vs "
-                 f"{fmt(peak(APP, 'rebuilds_s', f), '/s', 1)} fixed; Postgres queries peaked at {fmt(peak(PG, 'queries_s', n), '/s')} vs "
+    lines.append(f"- **Rebuilds of the flash product's page from Postgres (stampede):** peak {fmt(peak(APP, 'rebuilds_hot_s', n), '/s', 1)} naive vs "
+                 f"{fmt(peak(APP, 'rebuilds_hot_s', f), '/s', 1)} fixed (each one aggregates 150k reviews; with single-flight + "
+                 f"stale-while-revalidate it should be ~1 per TTL across all pods); Postgres queries peaked at {fmt(peak(PG, 'queries_s', n), '/s')} vs "
                  f"{fmt(peak(PG, 'queries_s', f), '/s')}; requests waiting for a DB connection peaked at "
                  f"{fmt(peak(APP, 'hikari_pending', n))} vs {fmt(peak(APP, 'hikari_pending', f))}.")
 
@@ -522,9 +528,9 @@ def charts_for(x):
     if x == "A":
         panels = [
             ("Latency p95, all requests (ms)", [k6], "ms"),
-            ("Redis CPU (% of one core)", [(REDIS, "cpu_pct", None, "", 1)], "%"),
+            ("CPU %: app pods average (solid), Redis (dashed; 100 = one full core)", [(APP, "cpu_avg_pct", None, " app", 1), (REDIS, "cpu_pct", None, " redis", 1)], "%"),
             ("Redis output bandwidth (MB/s) and PING (ms, dashed)", [(REDIS, "net_out_mbs", None, " MB/s", 1), (REDIS, "ping_ms", None, " ping ms", 1)], ""),
-            ("Page rebuilds from Postgres per second (stampede)", [(APP, "rebuilds_s", None, "", 1)], "/s"),
+            ("Flash product page rebuilt from Postgres, per second (stampede = spikes at each expiry)", [(APP, "rebuilds_hot_s", None, "", 1)], "/s"),
         ]
     elif x == "B":
         panels = [

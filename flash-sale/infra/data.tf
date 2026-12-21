@@ -7,7 +7,7 @@
 # its own CPU/memory/disk numbers (vmstat) on port 9100 for the runner to collect.
 #
 #   postgres: t3.medium (2 vCPU, 4 GB), max_connections=60 (like a small RDS instance)
-#   redis:    t3.small, the container limited to var.redis_cpus of a core
+#   redis:    t3.small, the container limited to var.redis_cpus of a core (see variables.tf)
 
 data "aws_ami" "al2023" {
   owners      = ["amazon"]
@@ -81,8 +81,11 @@ locals {
   redis_user_data = <<-EOT
     ${local.host_common}
     IMG=$(pull redis:8 redis:7.4 redis:7 | tail -1)
+    # CPU limit with a 10 ms CFS period (docker's default is 100 ms): a small quota with a long period
+    # makes Redis stall for tens of ms whenever it bursts, which would look like a different problem.
+    QUOTA=$(awk 'BEGIN { printf "%d", ${var.redis_cpus} * 10000 }')
     # allkeys-lfu: needed for hot-key detection (OBJECT FREQ). slowlog: commands over 1 ms.
-    docker run -d --name redis --restart unless-stopped --network host --cpus='${var.redis_cpus}' "$IMG" \
+    docker run -d --name redis --restart unless-stopped --network host --cpu-period=10000 --cpu-quota="$QUOTA" "$IMG" \
       redis-server --save '' --appendonly no --protected-mode no \
       --maxmemory 512mb --maxmemory-policy allkeys-lfu \
       --slowlog-log-slower-than 1000 --slowlog-max-len 512 --latency-monitor-threshold 5

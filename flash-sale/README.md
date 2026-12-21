@@ -88,7 +88,7 @@ rather than cut in half. `run.json` lists what ran and what was skipped.
    └─────────────┬───────────────────────────────┬───────────────────────┘
                  ▼                               ▼
        Postgres 18 (EC2 t3.medium)       Redis 8 (EC2 t3.small,
-       max_connections 60                container limited to 0.5 core)
+       max_connections 60                container limited to 0.1 core)
 ```
 
 | Path | What |
@@ -112,10 +112,13 @@ rather than cut in half. `run.json` lists what ran and what was skipped.
   runner raises the ASG when shop pods are Pending, the way Cluster Autoscaler would.
 - **Postgres and Redis on EC2, not in the cluster**: in a 256m pod, the database would be the bottleneck
   of every scenario. ElastiCache is denied in the playground; RDS is untested and slow to create.
-- **Redis limited to 0.5 core** (`REDIS_CPUS`): with only 3 × 250m of app CPU, the app can't push a
-  full Redis core to its limit. Half a core makes the hot key show up at lab scale. In production the
-  same thing happens to one shard of a Redis Cluster at ~100k ops/s. The report says how close Redis
-  came to its limit, so you can see if it was the bottleneck or not.
+- **Redis limited to 0.1 core** (`REDIS_CPUS`, with a 10 ms CPU period so it doesn't stall in bursts):
+  3 × 250m of Java can't load a full Redis core. Measured locally, the naive hot path costs Redis far
+  less CPU than it costs the app: one 250m pod collapses at ~100 product pages/s from decoding the big
+  list while Redis sits at a few percent. So expect scenario A to show the *clients* paying for the big
+  key first, and Redis latency (PING, SLOWLOG) climbing as the list grows. In production the Redis
+  side of this happens to one shard of a Redis Cluster at ~100k ops/s. The report prints both CPUs so
+  you can see which one gave out.
 - **Load ran inside the VPC** against a NodePort (no ALB): fewer moving parts to fail unattended.
 
 ## Try it yourself (in a lab, by hand)

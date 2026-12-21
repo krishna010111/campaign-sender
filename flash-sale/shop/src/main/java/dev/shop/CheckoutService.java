@@ -31,7 +31,9 @@ public class CheckoutService {
     /** The payment provider didn't answer in time, or too many calls to it are already waiting. */
     public static class PaymentUnavailable extends RuntimeException {
         public final String reason;
-        PaymentUnavailable(String reason) { super(reason); this.reason = reason; }
+        // No stack trace: fast-fail paths run thousands of times per second during an incident,
+        // and filling in a stack trace is the expensive part of throwing.
+        PaymentUnavailable(String reason) { super(reason, null, false, false); this.reason = reason; }
     }
 
     private final AtomicInteger paymentsInFlight = new AtomicInteger();

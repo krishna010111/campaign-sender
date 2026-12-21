@@ -214,8 +214,8 @@ def kubectl_json(*args):
 
 
 class ClusterSampler:
-    APP_COUNTERS = ["timeouts", "local_hit", "redis_hit", "redis_miss", "stale", "rebuilds", "sf_waits", "errors", "shed",
-                    "payments"]
+    APP_COUNTERS = ["timeouts", "local_hit", "redis_hit", "redis_miss", "stale", "rebuilds", "rebuilds_hot", "sf_waits",
+                    "errors", "shed", "payments"]
 
     def __init__(self):
         self.k8s = Writer("k8s.csv", ["ts", "phase", "pods_total", "pods_ready", "pods_pending", "restarts", "hpa_current",
@@ -224,7 +224,8 @@ class ClusterSampler:
         self.app = Writer("app.csv", ["ts", "phase", "pods_scraped", "scrape_fail", "cpu_avg_pct", "cpu_max_pct",
                                       "hikari_active", "hikari_idle", "hikari_pending", "hikari_max", "hikari_timeouts_s",
                                       "threads_busy", "inflight", "local_hit_s", "redis_hit_s", "redis_miss_s", "stale_s",
-                                      "rebuilds_s", "singleflight_waits_s", "errors_s", "shed_s", "payments_s"])
+                                      "rebuilds_s", "rebuilds_hot_s", "singleflight_waits_s", "errors_s", "shed_s",
+                                      "payments_s"])
         self.pods = Writer("pods.csv", ["ts", "phase", "pod", "ready", "cpu_pct", "hikari_active", "hikari_pending",
                                         "hikari_total", "threads_busy", "inflight", "errors_s", "scrape_ok"])
         self.prev = {}
@@ -305,6 +306,7 @@ class ClusterSampler:
                 "redis_miss": pick(m, "shop_cache_total", 'layer="redis",result="miss"'),
                 "stale": pick(m, "shop_cache_total", 'result="stale"'),
                 "rebuilds": pick(m, "shop_product_rebuilds_total"),
+                "rebuilds_hot": pick(m, "shop_product_rebuilds_total", 'product="hot"'),
                 "sf_waits": pick(m, "shop_singleflight_waits_total"),
                 "errors": pick(m, "shop_errors_total"),
                 "shed": pick(m, "shop_shed_total"),
@@ -332,11 +334,16 @@ class ClusterSampler:
             perr = rate(prev[0] if prev else None, cur, "errors", dt)
             self.pods.row([ts, ph, name, int(ready), round(cpu, 1), int(active), int(pending), int(total), int(busy),
                            int(inflight), perr, 1])
+        if ok == 0:
+            # No pod answered: leave the numbers empty (a 0 would look like "idle" on the charts).
+            self.app.row([ts, ph, ok, fail] + [""] * 19)
+            return
         self.app.row([ts, ph, ok, fail, round(sum(cpus) / len(cpus), 1) if cpus else "",
                       round(max(cpus), 1) if cpus else "", int(agg["active"]), int(agg["idle"]), int(agg["pending"]),
                       int(agg["max"]), round(rates["timeouts"], 2), int(agg["busy"]), int(agg["inflight"]),
                       round(rates["local_hit"], 1), round(rates["redis_hit"], 1), round(rates["redis_miss"], 1),
-                      round(rates["stale"], 1), round(rates["rebuilds"], 2), round(rates["sf_waits"], 1),
+                      round(rates["stale"], 1), round(rates["rebuilds"], 2), round(rates["rebuilds_hot"], 2),
+                      round(rates["sf_waits"], 1),
                       round(rates["errors"], 1), round(rates["shed"], 1), round(rates["payments"], 1)])
 
 

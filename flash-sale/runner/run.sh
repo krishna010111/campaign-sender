@@ -33,11 +33,12 @@ cd "$LAB_DIR" || exit 1
 
 # ---- knobs (override in /etc/flash-runner.env) ------------------------------------------------
 BASE_RATE=${BASE_RATE:-40}
-RATE_A=${RATE_A:-450}; RATE_B=${RATE_B:-450}; RATE_C=${RATE_C:-100}; RATE_D=${RATE_D:-250}; RATE_E=${RATE_E:-80}
+RATE_A=${RATE_A:-200}; RATE_B=${RATE_B:-450}; RATE_C=${RATE_C:-100}; RATE_D=${RATE_D:-250}; RATE_E=${RATE_E:-80}
 BASELINE_S=${BASELINE_S:-600}
 PRE=${PRE:-30}; RAMP=${RAMP:-20}; POST=${POST:-40}
 HOLD_A=${HOLD_A:-190}; HOLD_B=${HOLD_B:-270}; HOLD_C=${HOLD_C:-130}; HOLD_D=${HOLD_D:-190}; HOLD_E=${HOLD_E:-130}
-REDIS_CPUS=${REDIS_CPUS:-0.5}
+REDIS_CPUS=${REDIS_CPUS:-0.1}
+MAX_VUS_D=${MAX_VUS_D:-1500}        # a retry storm needs many concurrent clients; each VU costs runner memory
 RECENT_SEED=${RECENT_SEED:-3000}
 MARGIN_S=${MARGIN_S:-420}            # stop starting new work this long before the deadline
 EXPERIMENTS=${EXPERIMENTS:-"A B C D E"}
@@ -264,15 +265,15 @@ reset_data() {
   event "reset (redis flushed, recent:1 reseeded, stock restored)"
 }
 
-run_half() {  # run_half NAME K6_PHASE RATE RETRY HOLD
-  local name=$1 kphase=$2 rate=$3 retry=$4 hold=$5
+run_half() {  # run_half NAME K6_PHASE RATE RETRY HOLD [MAX_VUS]
+  local name=$1 kphase=$2 rate=$3 retry=$4 hold=$5 maxvus=${6:-600}
   local dur=$(( PRE + 2 * RAMP + hold + POST ))
   stopping && { echo "$name" >> "$WORK/skipped"; return 1; }
   set_phase "$name"
   local raw="$WORK/k6_$name.csv.gz"
   timeout $(( dur + 120 )) k6 run --quiet \
     -e TARGETS="$TARGETS" -e PHASE="$kphase" -e SPIKE_RATE="$rate" -e BASE_RATE="$BASE_RATE" -e RETRY="$retry" \
-    -e PRE_S="$PRE" -e RAMP_S="$RAMP" -e HOLD_S="$hold" -e POST_S="$POST" -e DURATION_S="$hold" \
+    -e PRE_S="$PRE" -e RAMP_S="$RAMP" -e HOLD_S="$hold" -e POST_S="$POST" -e DURATION_S="$hold" -e MAX_VUS="$maxvus" \
     -e SUMMARY_FILE="$RESULTS/k6_summary_$name.json" --out csv="$raw" "$LAB_DIR/k6/shop.js" \
     >> "$RESULTS/k6-console.log" 2>&1
   local rc=$?
@@ -286,8 +287,8 @@ run_half() {  # run_half NAME K6_PHASE RATE RETRY HOLD
 }
 
 brownout() {  # brownout DELAY_S LENGTH_S: the payment provider gets slow (2.5 s) for LENGTH_S seconds
-  sleep "$1"; flags paymentLatencyMs=2500; event "brownout-start payment 2500ms"
-  sleep "$2"; flags paymentLatencyMs=40;   event "brownout-end"
+  sleep "$1"; event "brownout-start payment 2500ms"; flags paymentLatencyMs=2500
+  sleep "$2"; event "brownout-end";                 flags paymentLatencyMs=40
 }
 
 baseline() {
@@ -296,7 +297,7 @@ baseline() {
   local need=0 x
   for x in $EXPERIMENTS; do need=$(( need + ${NEED[$x]:-600} )); done
   (( $(time_left) - MARGIN_S - need < d )) && d=$(( $(time_left) - MARGIN_S - need ))
-  (( d < 300 )) && d=300
+  (( d < ${BASELINE_MIN_S:-300} )) && d=${BASELINE_MIN_S:-300}
   reset_data; all_fixed
   set_phase baseline
   timeout $(( d + 60 )) k6 run --quiet -e TARGETS="$TARGETS" -e PHASE=baseline -e DURATION_S="$d" -e BASE_RATE="$BASE_RATE" \
@@ -367,14 +368,14 @@ exp_D() {
   reset_data
   flags "${FIXED_FLAGS[@]}" paymentTimeoutMs=0 paymentMaxConcurrent=0 maxInFlight=0
   brownout "$at" 60 & local b=$!
-  run_half D-naive D "$RATE_D" naive "$HOLD_D"
+  run_half D-naive D "$RATE_D" naive "$HOLD_D" "$MAX_VUS_D"
   local ok=$?
   kill "$b" 2>/dev/null; wait "$b" 2>/dev/null
   (( ok == 0 )) || return
   reset_data
   flags "${FIXED_FLAGS[@]}" paymentTimeoutMs=800 paymentMaxConcurrent=40 maxInFlight=150
   brownout "$at" 60 & b=$!
-  run_half D-fixed D "$RATE_D" backoff "$HOLD_D"
+  run_half D-fixed D "$RATE_D" backoff "$HOLD_D" "$MAX_VUS_D"
   kill "$b" 2>/dev/null; wait "$b" 2>/dev/null
   flags paymentLatencyMs=40
 }
@@ -426,4 +427,4 @@ main() {
   log "all experiments finished, $(( $(time_left) / 60 )) min left"
 }
 
-main
+main; exit $?   # exit on the same line: bash must never read past this point

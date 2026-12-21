@@ -38,9 +38,14 @@ variable "db_password" {
 }
 
 variable "redis_cpus" {
-  description = "CPU limit of the Redis container (docker --cpus). Small on purpose: see docs in flash-sale/README.md."
+  description = "CPU limit of the Redis container, in cores. Small on purpose: 3 x 250m app pods can't load a full Redis core (see flash-sale/README.md)."
   type        = string
-  default     = "0.5"
+  default     = "0.1"
+
+  validation {
+    condition     = tonumber(var.redis_cpus) >= 0.1
+    error_message = "Docker needs a quota of at least 1 ms per 10 ms period: redis_cpus >= 0.1."
+  }
 }
 
 variable "pg_max_connections" {

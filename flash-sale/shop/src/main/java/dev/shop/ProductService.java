@@ -20,6 +20,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -53,11 +54,13 @@ public class ProductService {
     private volatile Cache<Integer, String> local;
     private final Map<Integer, CompletableFuture<String>> inflight = new ConcurrentHashMap<>();
     private final ExecutorService refresher = new ThreadPoolExecutor(2, 2, 0, TimeUnit.MILLISECONDS,
-            new LinkedBlockingQueue<>(100), new ThreadPoolExecutor.DiscardPolicy());
+            new LinkedBlockingQueue<>(100));
     private final Map<Integer, LongAdder> pendingViews = new ConcurrentHashMap<>();
     private final Map<Integer, Long> knownViews = new ConcurrentHashMap<>();
 
-    private final Counter localHit, redisHit, redisMiss, staleServed, dbRebuilds, singleFlightWaits;
+    private final Counter localHit, redisHit, redisMiss, staleServed, dbRebuilds, hotRebuilds, singleFlightWaits;
+    // Only to label metrics: lets the report count rebuilds of the flash-sale product separately.
+    private final int hotProductId = Integer.parseInt(System.getenv().getOrDefault("HOT_PRODUCT_ID", "1"));
 
     public ProductService(ProductRepository repo, StringRedisTemplate redis, JsonMapper json,
                           FlagsService flags, MeterRegistry meters) {
@@ -71,7 +74,8 @@ public class ProductService {
         redisHit = Counter.builder("shop_cache_total").tag("layer", "redis").tag("result", "hit").register(meters);
         redisMiss = Counter.builder("shop_cache_total").tag("layer", "redis").tag("result", "miss").register(meters);
         staleServed = Counter.builder("shop_cache_total").tag("layer", "redis").tag("result", "stale").register(meters);
-        dbRebuilds = Counter.builder("shop_product_rebuilds_total").register(meters);
+        dbRebuilds = Counter.builder("shop_product_rebuilds_total").tag("product", "other").register(meters);
+        hotRebuilds = Counter.builder("shop_product_rebuilds_total").tag("product", "hot").register(meters);
         singleFlightWaits = Counter.builder("shop_singleflight_waits_total").register(meters);
     }
 
@@ -139,6 +143,7 @@ public class ProductService {
         // Single-flight: the first request for this key in this pod rebuilds, the others wait for it.
         CompletableFuture<String> mine = new CompletableFuture<>();
         CompletableFuture<String> existing = inflight.putIfAbsent(id, mine);
+        if (existing == null) arm(id, mine);
         if (existing != null) {
             singleFlightWaits.increment();
             try {
@@ -157,9 +162,16 @@ public class ProductService {
         } catch (RuntimeException e) {
             mine.completeExceptionally(e);
             throw e;
-        } finally {
-            inflight.remove(id, mine);
         }
+    }
+
+    /**
+     * A flight that always leaves the map: when it completes, fails, or after 5 s at the latest.
+     * (A flight that never completes would make every later request for that key wait and fail:
+     * the classic single-flight bug, and the reason for the timeout.)
+     */
+    private void arm(int id, CompletableFuture<String> flight) {
+        flight.orTimeout(5, TimeUnit.SECONDS).whenComplete((v, e) -> inflight.remove(id, flight));
     }
 
     private void refreshInBackground(int id, Flags f) {
@@ -169,21 +181,24 @@ public class ProductService {
         if (!Boolean.TRUE.equals(locked)) return;
         CompletableFuture<String> mine = new CompletableFuture<>();
         if (inflight.putIfAbsent(id, mine) != null) return;
-        refresher.execute(() -> {
-            try {
-                mine.complete(rebuild(id, f));
-            } catch (RuntimeException e) {
-                mine.completeExceptionally(e);
-                log.warn("background refresh of product {} failed: {}", id, e.toString());
-            } finally {
-                inflight.remove(id, mine);
-            }
-        });
+        arm(id, mine);
+        try {
+            refresher.execute(() -> {
+                try {
+                    mine.complete(rebuild(id, f));
+                } catch (RuntimeException e) {
+                    mine.completeExceptionally(e);
+                    log.warn("background refresh of product {} failed: {}", id, e.toString());
+                }
+            });
+        } catch (RejectedExecutionException e) {
+            mine.completeExceptionally(e);  // queue full: someone else will refresh it on a later request
+        }
     }
 
     /** The expensive part: 4 queries, one of them an aggregate over every review of the product. */
     String rebuild(int id, Flags f) {
-        dbRebuilds.increment();
+        (id == hotProductId ? hotRebuilds : dbRebuilds).increment();
         Map<String, Object> p = repo.product(id);
         if (p == null) return null;
         int categoryId = ((Number) p.get("category_id")).intValue();
