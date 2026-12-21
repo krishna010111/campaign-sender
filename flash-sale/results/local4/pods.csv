@@ -55,3 +55,4 @@ ts,phase,pod,ready,cpu_pct,hikari_active,hikari_pending,hikari_total,threads_bus
 1797884483,A-fixed,localhost:8080,1,24.8,0,0,8,1,0,0.0,1
 1797884488,A-fixed,localhost:8080,1,9.6,0,0,8,1,0,0.0,1
 1797884493,A-fixed,localhost:8080,1,12.0,0,0,8,1,0,0.0,1
+1797884498,end,localhost:8080,1,8.0,0,0,8,1,0,0.0,1

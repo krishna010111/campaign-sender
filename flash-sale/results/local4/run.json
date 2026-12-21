@@ -1,9 +1,9 @@
 {
   "run_id": "local4",
-  "status": "running",
+  "status": "complete",
   "started": 1797884214,
   "deadline": 1797895014,
-  "updated": 1797884494,
+  "updated": 1797884503,
   "kubernetes_version": "",
   "image": "",
   "postgres_image": "",
