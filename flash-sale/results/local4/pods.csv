@@ -1,0 +1,7 @@
+ts,phase,pod,ready,cpu_pct,hikari_active,hikari_pending,hikari_total,threads_busy,inflight,errors_s,scrape_ok
+1797884218,setup,localhost:8080,1,2.9,0,0,8,1,0,,1
+1797884223,setup,localhost:8080,1,15.7,0,0,8,1,0,0.0,1
+1797884228,baseline,localhost:8080,1,44.5,0,0,8,1,0,0.0,1
+1797884233,baseline,localhost:8080,1,52.8,0,0,8,1,0,0.0,1
+1797884238,baseline,localhost:8080,1,32.8,0,0,8,1,0,0.0,1
+1797884243,baseline,localhost:8080,1,36.8,0,0,8,1,0,0.0,1

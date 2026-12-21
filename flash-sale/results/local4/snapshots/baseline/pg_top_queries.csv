@@ -1,0 +1,17 @@
+calls,total_ms,mean_ms,max_ms,rows,query
+1,2255.0,2255.00,2255.0,420000,INSERT INTO reviews (product_id, customer_id, rating, title, body, created_at) SELECT CASE WHEN g <= $1 THEN $2 ELSE $3 + (random() * $4)::int END, $5 + 
+1,883.9,883.86,883.9,400000,INSERT INTO order_items (order_id, product_id, qty, price_cents) SELECT o.id, $1 + (random() * $2)::int, $3, $4 FROM orders o
+1,719.9,719.91,719.9,400000,INSERT INTO orders (customer_id, status, total_cents, created_at) SELECT $1 + (random() * $2)::int, $3, $4 + (random() * $5)::int, now() - (random() * in
+1,601.8,601.77,601.8,200000,INSERT INTO order_items (order_id, product_id, qty, price_cents) SELECT o.id, $1 + (random() * $2)::int, $3, $4 FROM orders o WHERE o.id % $5 = $6
+1,437.0,437.05,437.0,0,VACUUM ANALYZE categories, products, customers, reviews, orders, order_items
+96,243.0,2.53,89.1,480,SELECT rating, count(*) AS n FROM reviews WHERE product_id = $1 GROUP BY rating ORDER BY rating
+1,101.9,101.93,101.9,50000,INSERT INTO customers (id, name, email) SELECT g, $1 || g, $2 || g || $3 FROM generate_series($4, $5) g
+473,66.1,0.14,3.1,473,UPDATE products SET stock = stock - $1 WHERE id = $2 AND stock >= $3 RETURNING price_cents
+1,44.8,44.85,44.8,0,explain analyze SELECT rating, count(*) AS n FROM reviews WHERE product_id = $1 GROUP BY rating
+473,19.6,0.04,0.5,473,INSERT INTO orders (customer_id, status, total_cents) VALUES ($1, $3, $2) RETURNING id
+38,18.2,0.48,1.4,630,SELECT id, name, price_cents, stock FROM products WHERE category_id = $1 ORDER BY id LIMIT $3 OFFSET $2
+473,15.2,0.03,1.1,473,INSERT INTO order_items (order_id, product_id, qty, price_cents) VALUES ($1, $2, $3, $4)
+1,11.0,11.01,11.0,1000,INSERT INTO products (id, category_id, name, description, price_cents, stock, attributes) SELECT g, $1 + (g % $2), CASE WHEN g = $3 THEN $4 ELSE $
+1,9.2,9.17,9.2,0,DROP TABLE IF EXISTS order_items, orders, reviews, products, categories, customers CASCADE
+1,6.9,6.94,6.9,1000,UPDATE products SET stock = CASE WHEN id = $1 THEN $2 ELSE $3 END
+(15 rows)

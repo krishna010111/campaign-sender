@@ -1,0 +1,7 @@
+ts,phase,conns,active,idle_in_tx,lock_waits,lwlock_waits,io_waits,longest_active_s,commits_s,rollbacks_s,rows_read_s,orders_rows_scanned_s,orders_idx_scans_s,queries_s,blks_read_s,deadlocks,flash_stock,max_conns,error
+1797884218,setup,9,1,0,0,0,0,0.0,,,,,,,,0,500000,60,
+1797884223,setup,9,1,0,0,0,0,0.0,4.03,0.0,469.17,0.0,0.0,0.4,13.5,0,500000,60,
+1797884228,baseline,9,1,0,0,0,0,0.0,15.74,0.0,2277.76,0.0,0.0,18.93,280.19,0,500000,60,
+1797884233,baseline,9,1,0,0,0,0,0.0,24.86,0.0,3851.35,0.0,0.0,24.06,502.5,0,500000,60,
+1797884238,baseline,9,1,0,0,0,0,0.0,24.75,0.0,3288.82,0.0,0.0,23.95,439.52,0,500000,60,
+1797884243,baseline,9,1,0,0,0,0,0.0,25.64,0.0,2847.87,0.0,0.0,25.24,349.2,0,500000,60,

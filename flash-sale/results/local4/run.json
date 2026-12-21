@@ -3,7 +3,7 @@
   "status": "running",
   "started": 1797884214,
   "deadline": 1797895014,
-  "updated": 1797884218,
+  "updated": 1797884246,
   "kubernetes_version": "",
   "image": "",
   "postgres_image": "",
@@ -12,6 +12,6 @@
   "rates": {"base": 10, "A": 110, "B": 450, "C": 100, "D": 250, "E": 80},
   "shape_s": {"pre": 5, "ramp": 5, "post": 10, "hold": {"A": 90, "B": 270, "C": 130, "D": 190, "E": 130}},
   "recent_seed": 3000,
-  "done": "",
+  "done": "baseline ",
   "skipped": ""
 }

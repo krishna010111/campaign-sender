@@ -1,1 +1,8 @@
 20:16:58 published: runner started
+20:17:01 published: setup done
+20:17:01 event: reset (redis flushed, recent:1 reseeded, stock restored)
+20:17:01 event: flags localCache=true localCacheMs=1000 recentMode=bounded viewsMode=batched cacheTtlSec=30 ttlJitter=true singleFlight=true staleWhileRevalidate=true dbPoolSize=8 dbConnTimeoutMs=1000 inventoryMode=atomic paymentLatencyMs=40 ordersQuery=join maxInFlight=0 paymentTimeoutMs=1000 paymentMaxConcurrent=50
+20:17:05 event: phase-start baseline
+20:17:25 event: phase-end baseline
+k6agg: baseline: 201 requests
+20:17:26 snapshot baseline done

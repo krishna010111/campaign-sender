@@ -1,0 +1,7 @@
+ts,phase,pods_scraped,scrape_fail,cpu_avg_pct,cpu_max_pct,hikari_active,hikari_idle,hikari_pending,hikari_max,hikari_timeouts_s,threads_busy,inflight,local_hit_s,redis_hit_s,redis_miss_s,stale_s,rebuilds_s,rebuilds_hot_s,singleflight_waits_s,errors_s,shed_s,payments_s
+1797884218,setup,1,0,2.9,2.9,0,8,0,8,0.0,1,0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0
+1797884223,setup,1,0,15.7,15.7,0,8,0,8,0.0,1,0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0
+1797884228,baseline,1,0,44.5,44.5,0,8,0,8,0.0,1,0,0.2,0.0,4.2,0.0,4.15,0.0,0.0,0.0,0.0,0.2
+1797884233,baseline,1,0,52.8,52.8,0,8,0,8,0.0,1,0,0.0,1.4,4.4,0.0,4.41,0.0,0.0,0.0,0.0,0.8
+1797884238,baseline,1,0,32.8,32.8,0,8,0,8,0.0,1,0,0.4,1.4,3.6,0.0,3.64,0.0,0.0,0.0,0.0,1.8
+1797884243,baseline,1,0,36.8,36.8,0,8,0,8,0.0,1,0,0.0,1.8,5.2,0.0,5.21,0.0,0.0,0.0,0.0,1.0

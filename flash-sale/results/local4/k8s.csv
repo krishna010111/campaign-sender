@@ -1,0 +1,1 @@
+ts,phase,pods_total,pods_ready,pods_pending,restarts,hpa_current,hpa_desired,hpa_cpu_pct,hpa_min,hpa_max,app_nodes_ready,asg_desired,error

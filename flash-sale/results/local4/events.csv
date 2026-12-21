@@ -1,0 +1,5 @@
+ts,phase,event
+1797884221,setup,reset (redis flushed, recent:1 reseeded, stock restored)
+1797884221,setup,flags localCache=true localCacheMs=1000 recentMode=bounded viewsMode=batched cacheTtlSec=30 ttlJitter=true singleFlight=true staleWhileRevalidate=true dbPoolSize=8 dbConnTimeoutMs=1000 inventoryMode=atomic paymentLatencyMs=40 ordersQuery=join maxInFlight=0 paymentTimeoutMs=1000 paymentMaxConcurrent=50
+1797884225,baseline,phase-start baseline
+1797884245,baseline,phase-end baseline

@@ -1,0 +1,6 @@
+ts,phase,iterations,attempts,retries,dropped,vus
+1797884225,baseline,44,44,0,0,0
+1797884230,baseline,50,50,0,0,0
+1797884235,baseline,50,50,0,0,0
+1797884240,baseline,50,50,0,0,0
+1797884245,baseline,7,7,0,0,0
