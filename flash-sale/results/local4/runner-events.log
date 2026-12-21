@@ -14,3 +14,10 @@ k6agg: baseline: 201 requests
 20:19:30 event: phase-end A-naive (k6 exit 0)
 k6agg: A-naive: 11477 requests
 20:19:31 snapshot A-naive done
+20:19:34 published: A-naive
+20:19:34 event: reset (redis flushed, recent:1 reseeded, stock restored)
+20:19:34 event: flags localCache=true localCacheMs=1000 recentMode=bounded viewsMode=batched cacheTtlSec=30 ttlJitter=true singleFlight=true staleWhileRevalidate=true dbPoolSize=8 dbConnTimeoutMs=1000 inventoryMode=atomic paymentLatencyMs=40 ordersQuery=join maxInFlight=0 paymentTimeoutMs=1000 paymentMaxConcurrent=50
+20:19:38 event: phase-start A-fixed
+20:21:33 event: phase-end A-fixed (k6 exit 0)
+k6agg: A-fixed: 11600 requests
+20:21:34 snapshot A-fixed done

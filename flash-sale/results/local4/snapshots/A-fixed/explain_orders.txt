@@ -1,0 +1,23 @@
+                                                           QUERY PLAN                                                           
+--------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=6915.24..6915.81 rows=5 width=25) (actual time=47.055..47.175 rows=6 loops=1)
+   Buffers: shared hit=53 read=2942
+   ->  Gather Merge  (cost=6915.24..6915.81 rows=5 width=25) (actual time=47.051..47.169 rows=6 loops=1)
+         Workers Planned: 1
+         Workers Launched: 1
+         Buffers: shared hit=53 read=2942
+         ->  Sort  (cost=5915.23..5915.24 rows=5 width=25) (actual time=39.778..39.781 rows=3 loops=2)
+               Sort Key: created_at DESC
+               Sort Method: quicksort  Memory: 25kB
+               Buffers: shared hit=53 read=2942
+               Worker 0:  Sort Method: quicksort  Memory: 25kB
+               ->  Parallel Seq Scan on orders  (cost=0.00..5915.17 rows=5 width=25) (actual time=7.367..39.690 rows=3 loops=2)
+                     Filter: (customer_id = 4242)
+                     Rows Removed by Filter: 200939
+                     Buffers: shared hit=16 read=2942
+ Planning:
+   Buffers: shared hit=89
+ Planning Time: 0.467 ms
+ Execution Time: 47.242 ms
+(19 rows)
+

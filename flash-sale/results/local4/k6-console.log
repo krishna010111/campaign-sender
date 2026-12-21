@@ -11115,3 +11115,4 @@ time="2026-12-22T01:49:30+05:30" level=warning msg="Request Failed" error="Get \
 time="2026-12-22T01:49:30+05:30" level=warning msg="Request Failed" error="Get \"http://localhost:8080/api/products/855\": request timeout"
 time="2026-12-22T01:49:30+05:30" level=warning msg="Request Failed" error="Get \"http://localhost:8080/api/products/218\": request timeout"
 phase A: {"count":11477,"rate":98.09200426118073}
+phase A: {"count":11600,"rate":100.86511946621269}
