@@ -55,7 +55,7 @@ resource "aws_vpc_security_group_ingress_rule" "nodeports_from_vpc" {
   ip_protocol       = "tcp"
   from_port         = 30000
   to_port           = 32767
-  description       = "k6 on the runner -> shop NodePort"
+  description       = "k6 on the runner to the shop NodePort"
 }
 
 resource "aws_vpc_security_group_ingress_rule" "pods_from_vpc" {
@@ -64,7 +64,7 @@ resource "aws_vpc_security_group_ingress_rule" "pods_from_vpc" {
   ip_protocol       = "tcp"
   from_port         = 8080
   to_port           = 8080
-  description       = "runner -> pod metrics"
+  description       = "runner scrapes pod metrics"
 }
 
 resource "aws_ecr_repository" "shop" {
