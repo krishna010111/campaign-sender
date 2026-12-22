@@ -1,0 +1,56 @@
+19:24:02 install.sh: run 20261222-1923, commit 3b08f950c50078e549a9aa5e51b01b1597772ab7
+
+Installed:
+  alsa-lib-1.2.7.2-1.amzn2023.0.6.x86_64                                        
+  cairo-1.18.0-4.amzn2023.0.3.x86_64                                            
+  dejavu-sans-fonts-2.37-16.amzn2023.0.2.noarch                                 
+  dejavu-sans-mono-fonts-2.37-16.amzn2023.0.2.noarch                            
+  dejavu-serif-fonts-2.37-16.amzn2023.0.2.noarch                                
+  fontconfig-2.13.94-2.amzn2023.0.2.x86_64                                      
+  fonts-filesystem-1:2.0.5-12.amzn2023.0.2.noarch                               
+  freetype-2.13.2-5.amzn2023.0.2.x86_64                                         
+  git-2.50.1-1.amzn2023.0.2.x86_64                                              
+  git-core-2.50.1-1.amzn2023.0.2.x86_64                                         
+  git-core-doc-2.50.1-1.amzn2023.0.2.noarch                                     
+  google-noto-fonts-common-20240401-1.amzn2023.0.2.noarch                       
+  google-noto-sans-vf-fonts-20240401-1.amzn2023.0.2.noarch                      
+  graphite2-1.3.14-7.amzn2023.0.3.x86_64                                        
+  harfbuzz-7.0.0-2.amzn2023.0.2.x86_64                                          
+  java-21-amazon-corretto-devel-1:21.0.13.1.2-1.amzn2023.1.x86_64               
+  java-21-amazon-corretto-headless-1:21.0.13.1.2-1.amzn2023.1.x86_64            
+  javapackages-filesystem-6.0.0-7.amzn2023.0.6.noarch                           
+  langpacks-core-font-en-3.0-21.amzn2023.0.4.noarch                             
+  libX11-1.8.10-2.amzn2023.0.4.x86_64                                           
+  libX11-common-1.8.10-2.amzn2023.0.4.noarch                                    
+  libXau-1.0.11-6.amzn2023.0.1.x86_64                                           
+  libXext-1.3.6-1.amzn2023.0.1.x86_64                                           
+  libXrender-0.9.11-6.amzn2023.0.2.x86_64                                       
+  libbrotli-1.1.0-1.amzn2023.0.2.x86_64                                         
+  libjpeg-turbo-2.1.4-2.amzn2023.0.5.x86_64                                     
+  libpng-2:1.6.37-10.amzn2023.0.14.x86_64                                       
+  libxcb-1.17.0-1.amzn2023.0.1.x86_64                                           
+  perl-Error-1:0.17030-2.amzn2023.0.1.noarch                                    
+  perl-File-Find-1.37-477.amzn2023.0.11.noarch                                  
+  perl-Git-2.50.1-1.amzn2023.0.2.noarch                                         
+  perl-TermReadKey-2.38-9.amzn2023.0.3.x86_64                                   
+  perl-lib-0.65-477.amzn2023.0.11.x86_64                                        
+  pixman-0.43.4-1.amzn2023.0.4.x86_64                                           
+  xml-common-0.6.3-56.amzn2023.0.2.noarch                                       
+
+
+Installed:
+  postgresql17-17.12-1.amzn2023.0.1.x86_64                                      
+  postgresql17-private-libs-17.12-1.amzn2023.0.1.x86_64                         
+
+ok      terraform
+ok      kubectl
+ok      helm
+ok      k6
+ok      mvn
+ok      psql
+ok      java
+ok      jq
+ok      git
+ok      aws
+ok      python3
+19:24:53 install.sh: code at 3b08f95, starting run.sh
