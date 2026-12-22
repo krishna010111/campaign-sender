@@ -1,0 +1,80 @@
+[0m[1maws_vpc_security_group_egress_rule.data: Refreshing state... [id=sgr-0b3e67efc8b8eac95][0m
+[0m[1mdata.aws_subnets.default: Read complete after 0s [id=us-east-1][0m
+[0m[1maws_instance.postgres: Refreshing state... [id=i-089127d7da4d8b5a8][0m
+[0m[1maws_instance.redis: Refreshing state... [id=i-04a0d0de230d21c6f][0m
+[0m[1maws_eks_cluster.this: Refreshing state... [id=shop][0m
+[0m[1maws_launch_template.node["app"]: Refreshing state... [id=lt-04769414ac8d3e7dd][0m
+[0m[1maws_eks_access_entry.node: Refreshing state... [id=shop:arn:aws:iam::730335519137:role/AmazonEKSNodeRole][0m
+[0m[1maws_launch_template.node["system"]: Refreshing state... [id=lt-0096919757eb8f37e][0m
+[0m[1maws_autoscaling_group.node["app"]: Refreshing state... [id=shop-app][0m
+[0m[1maws_autoscaling_group.node["system"]: Refreshing state... [id=shop-system][0m
+
+Terraform used the selected providers to generate the following execution
+plan. Resource actions are indicated with the following symbols:
+  [32m+[0m create[0m
+
+Terraform will perform the following actions:
+
+[1m  # aws_vpc_security_group_ingress_rule.nodeports_from_vpc[0m will be created
+[0m  [32m+[0m[0m resource "aws_vpc_security_group_ingress_rule" "nodeports_from_vpc" {
+      [32m+[0m[0m arn                    = (known after apply)
+      [32m+[0m[0m cidr_ipv4              = "172.31.0.0/16"
+      [32m+[0m[0m description            = "k6 on the runner -> shop NodePort"
+      [32m+[0m[0m from_port              = 30000
+      [32m+[0m[0m id                     = (known after apply)
+      [32m+[0m[0m ip_protocol            = "tcp"
+      [32m+[0m[0m region                 = "us-east-1"
+      [32m+[0m[0m security_group_id      = "sg-00dcf360c51c90c05"
+      [32m+[0m[0m security_group_rule_id = (known after apply)
+      [32m+[0m[0m tags_all               = {
+          [32m+[0m[0m "project" = "flash-sale"
+        }
+      [32m+[0m[0m to_port                = 32767
+    }
+
+[1m  # aws_vpc_security_group_ingress_rule.pods_from_vpc[0m will be created
+[0m  [32m+[0m[0m resource "aws_vpc_security_group_ingress_rule" "pods_from_vpc" {
+      [32m+[0m[0m arn                    = (known after apply)
+      [32m+[0m[0m cidr_ipv4              = "172.31.0.0/16"
+      [32m+[0m[0m description            = "runner -> pod metrics"
+      [32m+[0m[0m from_port              = 8080
+      [32m+[0m[0m id                     = (known after apply)
+      [32m+[0m[0m ip_protocol            = "tcp"
+      [32m+[0m[0m region                 = "us-east-1"
+      [32m+[0m[0m security_group_id      = "sg-00dcf360c51c90c05"
+      [32m+[0m[0m security_group_rule_id = (known after apply)
+      [32m+[0m[0m tags_all               = {
+          [32m+[0m[0m "project" = "flash-sale"
+        }
+      [32m+[0m[0m to_port                = 8080
+    }
+
+[1mPlan:[0m [0m2 to add, 0 to change, 0 to destroy.
+[0m[1maws_vpc_security_group_ingress_rule.nodeports_from_vpc: Creating...[0m[0m
+[0m[1maws_vpc_security_group_ingress_rule.pods_from_vpc: Creating...[0m[0m
+[31m╷[0m[0m
+[31m│[0m [0m[1m[31mError: [0m[0m[1mcreating VPC Security Group Rule[0m
+[31m│[0m [0m
+[31m│[0m [0m[0m  with aws_vpc_security_group_ingress_rule.nodeports_from_vpc,
+[31m│[0m [0m  on main.tf line 52, in resource "aws_vpc_security_group_ingress_rule" "nodeports_from_vpc":
+[31m│[0m [0m  52: resource "aws_vpc_security_group_ingress_rule" "nodeports_from_vpc" [4m{[0m[0m
+[31m│[0m [0m
+[31m│[0m [0moperation error EC2: AuthorizeSecurityGroupIngress, https response error
+[31m│[0m [0mStatusCode: 400, RequestID: f126ce76-240c-4be2-ba12-a66117f3af5c, api error
+[31m│[0m [0mInvalidParameterValue: Invalid rule description. Valid descriptions are
+[31m│[0m [0mstrings less than 256 characters from the following set:  a-zA-Z0-9.
+[31m│[0m [0m_-:/()#,@[]+=&;{}!$*
+[31m╵[0m[0m
+[31m╷[0m[0m
+[31m│[0m [0m[1m[31mError: [0m[0m[1mcreating VPC Security Group Rule[0m
+[31m│[0m [0m
+[31m│[0m [0m[0m  with aws_vpc_security_group_ingress_rule.pods_from_vpc,
+[31m│[0m [0m  on main.tf line 61, in resource "aws_vpc_security_group_ingress_rule" "pods_from_vpc":
+[31m│[0m [0m  61: resource "aws_vpc_security_group_ingress_rule" "pods_from_vpc" [4m{[0m[0m
+[31m│[0m [0m
+[31m│[0m [0moperation error EC2: AuthorizeSecurityGroupIngress, https response error
+[31m│[0m [0mStatusCode: 400, RequestID: 15e775da-67b3-400e-abb7-98ad88af90da, api error
+[31m│[0m [0mInvalidParameterValue: Invalid rule description. Valid descriptions are
+[31m│[0m [0mstrings less than 256 characters from the following set:  a-zA-Z0-9.
+[31m│[0m [0m_-:/()#,@[]+=&;{}!$*
+[31m╵[0m[0m

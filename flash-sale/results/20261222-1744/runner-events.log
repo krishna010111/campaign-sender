@@ -1,0 +1,18 @@
+17:45:26 published: runner started
+17:45:26 run 20261222-1744: deadline 20:40:54 UTC (175 min left)
+17:45:29 kubernetes 1.36, create_eks_roles=true
+17:45:38 terraform: ECR + Postgres + Redis hosts first
+17:46:00 terraform: EKS cluster + nodes in the background (~15-20 min)
+17:46:03 postgres 172.31.87.192, redis 172.31.88.63
+17:46:03 building the shop image with Jib -> 730335519137.dkr.ecr.us-east-1.amazonaws.com/shop:20261222-1744
+17:47:33 ready: postgres host
+17:47:39 ready: postgres accepts connections
+17:47:39 loading schema and seed data
+17:47:47 seeded: 1000 products, 420000 reviews, 400000 orders
+17:47:47 ready: redis host
+17:47:47 ready: redis answers
+17:47:47 recent:1 seeded with 3000 entries
+17:47:47 image pushed: 730335519137.dkr.ecr.us-east-1.amazonaws.com/shop:20261222-1744
+17:57:41 terraform apply failed (attempt 1), see tf-eks.log
+17:58:21 terraform apply failed (attempt 2), see tf-eks.log
+17:58:58 SETUP FAILED: terraform (EKS)
