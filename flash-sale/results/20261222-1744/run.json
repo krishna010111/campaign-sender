@@ -1,0 +1,17 @@
+{
+  "run_id": "20261222-1744",
+  "status": "setup",
+  "started": 1797961524,
+  "deadline": 1797972054,
+  "updated": 1797961524,
+  "kubernetes_version": "",
+  "image": "",
+  "postgres_image": "",
+  "redis_image": "",
+  "redis_cpus": "0.1",
+  "rates": {"base": 40, "A": 200, "B": 450, "C": 100, "D": 250, "E": 80},
+  "shape_s": {"pre": 30, "ramp": 20, "post": 40, "hold": {"A": 190, "B": 270, "C": 130, "D": 190, "E": 130}},
+  "recent_seed": 3000,
+  "done": "",
+  "skipped": ""
+}
