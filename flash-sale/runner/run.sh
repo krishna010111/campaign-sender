@@ -142,6 +142,41 @@ instance_ip() {
     --query 'Reservations[0].Instances[0].PrivateIpAddress' --output text
 }
 
+resume_cleanup() {
+  local me old
+  me=$(TOKEN=$(curl -s -X PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 60') \
+       && curl -s -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/instance-id)
+  old=$(aws ec2 describe-instances --filters "Name=tag:Name,Values=shop-postgres,shop-redis,flash-runner" \
+          "Name=instance-state-name,Values=pending,running,stopped" --query 'Reservations[].Instances[].InstanceId' --output text \
+        | tr '\t' '\n' | grep -v "^${me:-none}$" | tr '\n' ' ')
+  if [[ -n "${old// /}" ]]; then
+    log "resume: terminating the previous run's instances: $old"
+    # shellcheck disable=SC2086
+    aws ec2 terminate-instances --instance-ids $old >/dev/null
+    # wait until they leave 'running', so instance_ip() can't pick an old host
+    # shellcheck disable=SC2086
+    aws ec2 wait instance-terminated --instance-ids $old 2>/dev/null || sleep 30
+  fi
+}
+
+# What terraform would still have done for EKS: the two security group rules that failed before.
+# Everything else (cluster, access entries, launch templates, node ASGs) exists already.
+resume_eks() {
+  local sg cidr
+  sg=$(aws eks describe-cluster --name shop --query cluster.resourcesVpcConfig.clusterSecurityGroupId --output text) || return 1
+  cidr=$(aws ec2 describe-vpcs --filters Name=is-default,Values=true --query 'Vpcs[0].CidrBlock' --output text) || return 1
+  for spec in "30000:32767:k6 on the runner to the shop NodePort" "8080:8080:runner scrapes pod metrics"; do
+    IFS=: read -r from to desc <<<"$spec"
+    out=$(aws ec2 authorize-security-group-ingress --group-id "$sg" --ip-permissions \
+      "IpProtocol=tcp,FromPort=$from,ToPort=$to,IpRanges=[{CidrIp=$cidr,Description=\"$desc\"}]" 2>&1) \
+      || grep -q InvalidPermission.Duplicate <<<"$out" || { echo "$out"; return 1; }
+  done
+  aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names shop-system shop-app \
+    --query 'AutoScalingGroups[].[AutoScalingGroupName,DesiredCapacity]' --output text
+  # B needs all 3 app nodes at the start of the run
+  aws autoscaling update-auto-scaling-group --auto-scaling-group-name shop-app --desired-capacity 3
+}
+
 build_image() {
   log "building the shop image with Jib -> $IMAGE"
   ( cd shop && mvn -B -q -DskipTests package jib:build -Dimage.registry="$REGISTRY" -Dimage.tag="$RUN_ID" \
@@ -213,14 +248,32 @@ setup() {
   export DB_PASSWORD K8S_VERSION REGISTRY IMAGE
   log "kubernetes $K8S_VERSION, create_eks_roles=$roles"
 
+  # Resume: a previous runner in THIS lab already created the cluster but stopped later. Its Terraform
+  # state died with it, so we don't let Terraform near the EKS part again (it would try to create
+  # everything twice). We replace the old Postgres/Redis hosts (their password died with the old
+  # runner) and the old runner itself, then reuse cluster, nodes and ECR as they are.
+  RESUME=0
+  if [[ "$(aws eks describe-cluster --name shop --query cluster.status --output text 2>/dev/null)" == "ACTIVE" ]]; then
+    RESUME=1
+    resume_cleanup
+  fi
+  export RESUME
+
   $TF init -input=false > "$WORK/tf.log" 2>&1 || fail_setup "terraform init"
   log "terraform: ECR + Postgres + Redis hosts first"
-  tf_apply "$WORK/tf.log" -target=aws_ecr_repository.shop -target=aws_instance.postgres -target=aws_instance.redis \
+  local ecr_target=(-target=aws_ecr_repository.shop)
+  [[ "$RESUME" == 1 ]] && ecr_target=()   # the repository exists already; the image build just pushes to it
+  tf_apply "$WORK/tf.log" "${ecr_target[@]}" -target=aws_instance.postgres -target=aws_instance.redis \
     -target=aws_vpc_security_group_ingress_rule.data -target=aws_vpc_security_group_egress_rule.data \
     || fail_setup "terraform (ECR + data hosts)"
 
-  log "terraform: EKS cluster + nodes in the background (~15-20 min)"
-  ( tf_apply "$WORK/tf-eks.log"; echo $? > "$WORK/tf-eks.rc" ) &
+  if [[ "$RESUME" == 1 ]]; then
+    log "resume: EKS cluster 'shop' and its node groups already exist in this lab; reusing them (no terraform for EKS)"
+    ( resume_eks > "$WORK/tf-eks.log" 2>&1; echo $? > "$WORK/tf-eks.rc" ) &
+  else
+    log "terraform: EKS cluster + nodes in the background (~15-20 min)"
+    ( tf_apply "$WORK/tf-eks.log"; echo $? > "$WORK/tf-eks.rc" ) &
+  fi
 
   PG_IP=$(instance_ip shop-postgres); REDIS_IP=$(instance_ip shop-redis)
   export PG_IP REDIS_IP
@@ -234,7 +287,7 @@ setup() {
 
   while [[ ! -f "$WORK/tf-eks.rc" ]]; do sleep 10; done
   [[ "$(cat "$WORK/tf-eks.rc")" == "0" ]] || fail_setup "terraform (EKS)"
-  APP_ASG=$($TF output -raw app_asg_name)
+  if [[ "$RESUME" == 1 ]]; then APP_ASG=shop-app; else APP_ASG=$($TF output -raw app_asg_name); fi
   export APP_ASG
   aws eks update-kubeconfig --name shop --region "$AWS_REGION" >/dev/null || fail_setup "kubeconfig"
 
