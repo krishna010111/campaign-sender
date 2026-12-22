@@ -12,7 +12,7 @@ Status: **complete**. Phases recorded: baseline, A-naive, A-fixed, D-naive, D-fi
 | Redis CPU limit (cores) | 0.35 |
 | Load (requests/s) | normal 15 · spikes A 100 · B 450 · C 100 · D 85 · E 60 |
 | App | 1–3 pods × 250m CPU / 512Mi (playground cap), Spring Boot 4, Tomcat 200 threads |
-| Postgres host | t3.medium, max_connections 60 |
+| Data host | one t3.medium running Postgres (max_connections 60) and Redis (CPU-limited container) |
 
 How to read this: each experiment ran twice with the same load, first with the naive code/config, then with the fix switched on at runtime (no redeploy). Numbers are measured; the explanations are the lab's. Times on the charts are seconds since that half started; the yellow band is the peak.
 
