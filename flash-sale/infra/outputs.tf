@@ -10,16 +10,9 @@ output "app_asg_name" {
   value = aws_autoscaling_group.node["app"].name
 }
 
-output "postgres_ip" {
-  value = aws_instance.postgres.private_ip
-}
-
-output "redis_ip" {
-  value = aws_instance.redis.private_ip
-}
-
-output "data_instance_ids" {
-  value = [aws_instance.postgres.id, aws_instance.redis.id]
+output "data_ip" {
+  description = "Postgres (5432) and Redis (6379) both run on this host"
+  value       = aws_instance.data.private_ip
 }
 
 output "ecr_repository_url" {

@@ -50,7 +50,7 @@ instance and prints the results URL. That takes about a minute. Then close the t
 |---|---|
 | ~0:05 | bootstrap starts the runner |
 | 0:05–0:10 | installs terraform, kubectl, helm, k6, Java, Maven |
-| 0:10–0:12 | Terraform: ECR, Postgres host, Redis host |
+| 0:10–0:12 | Terraform: ECR, the data host (Postgres + Redis) |
 | 0:12–0:32 | Terraform: EKS + nodes (in the background); meanwhile builds the image with Jib and loads the schema and 1.7M rows |
 | 0:32–0:38 | metrics-server, deploys the shop (3 pods), warms the JVMs |
 | 0:38–0:48 | **baseline**: 10 minutes of normal traffic |
@@ -82,20 +82,24 @@ rather than cut in half. `run.json` lists what ran and what was skipped.
  CloudShell ── bootstrap.sh ──► runner (EC2 t3.medium, default VPC)
                                   │  terraform · jib · k6 · collector (every 5 s) · git push
                                   ▼
-   ┌──────────────── EKS "shop" (self-managed node ASGs) ──────────────┐
-   │ system node (t3.medium): coredns, metrics-server, NodePort 30080   │◄── k6
-   │ app nodes (t3.small, 1–3): shop pod ×1 each, HPA 1–3               │
-   └─────────────┬───────────────────────────────┬───────────────────────┘
-                 ▼                               ▼
-       Postgres 18 (EC2 t3.medium)       Redis 8 (EC2 t3.small,
-       max_connections 60                container limited to 0.1 core)
+   ┌──────────── EKS "shop" (one self-managed node ASG, t3.small × 1–3) ────────────┐
+   │ each node: 1 shop pod (anti-affinity) · coredns / metrics-server · NodePort 30080 │◄── k6
+   └───────────────────────────────────┬───────────────────────────────────────────────┘
+                                       ▼
+                 data host (EC2 t3.medium): Postgres 18, max_connections 60
+                                            Redis 8, container limited to 0.1 core
 ```
+
+**Instance budget: 5.** The playground kills instances beyond ~5 running at once (seen on 22 Dec:
+a 6th instance was terminated every 2–4 minutes). The lab peaks at exactly 5: runner, data host and
+3 nodes. So there is no separate system node, and Postgres and Redis share one host. Start each run
+in a **fresh** lab; `bootstrap.sh` warns if anything is already running.
 
 | Path | What |
 |---|---|
 | `shop/` | Spring Boot 4.1 app. Every naive/fixed switch is a flag in `Flags.java`, read from the Redis hash `shop:flags` every 2 s by every pod. |
 | `db/` | schema (no index on `orders.customer_id`, on purpose) and seed (1,000 products, 300k reviews, 400k orders) |
-| `infra/` | one Terraform root: EKS, nodes, Postgres/Redis hosts, ECR |
+| `infra/` | one Terraform root: EKS, nodes, the data host, ECR |
 | `k8s/shop.yaml` | Deployment, NodePort Service, HPA |
 | `k6/shop.js` | all traffic shapes; `PHASE=A…E`, open model (arrival rate) |
 | `runner/` | `install.sh` → `run.sh` (the whole plan), `collect.py`, `snapshot.sh`, `node-scaler.sh`, `k6agg.py`, `rcli.py` |
@@ -110,8 +114,9 @@ rather than cut in half. `run.json` lists what ran and what was skipped.
   of scenario B's lag.
 - **No Cluster Autoscaler** (the node role can't get autoscaling permissions): `node-scaler.sh` on the
   runner raises the ASG when shop pods are Pending, the way Cluster Autoscaler would.
-- **Postgres and Redis on EC2, not in the cluster**: in a 256m pod, the database would be the bottleneck
-  of every scenario. ElastiCache is denied in the playground; RDS is untested and slow to create.
+- **Postgres and Redis on one EC2 host, not in the cluster**: in a 256m pod, the database would be the
+  bottleneck of every scenario. ElastiCache is denied in the playground; RDS is untested and slow to
+  create. One host instead of two because of the 5-instance budget.
 - **Redis limited to 0.1 core** (`REDIS_CPUS`, with a 10 ms CPU period so it doesn't stall in bursts):
   3 × 250m of Java can't load a full Redis core. Measured locally, the naive hot path costs Redis far
   less CPU than it costs the app: one 250m pod collapses at ~100 product pages/s from decoding the big
@@ -127,7 +132,7 @@ Everything the runner does is a few commands. With the cluster up (`aws eks upda
 
 ```bash
 cd flash-sale
-REDIS=<redis private ip>; PG=<postgres private ip>; NODE=<system node ip>
+PG=<data host private ip>; REDIS=$PG; NODE=<any app node ip>
 # flip a flag (all pods pick it up within 2 s)
 python3 runner/rcli.py $REDIS HSET shop:flags inventoryMode lock
 python3 runner/rcli.py $REDIS HGETALL shop:flags

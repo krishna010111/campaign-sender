@@ -23,20 +23,16 @@ resource "aws_eks_access_entry" "node" {
 }
 
 locals {
+  # ONE node group. The playground kills instances beyond ~5 running at once (seen 22 Dec: a 6th
+  # instance was terminated every 2-4 minutes). Runner + data host + 3 app nodes = 5, so there is
+  # no separate system node: coredns and metrics-server run on the app nodes too.
   node_groups = {
-    system = {
-      instance_type = "t3.medium"
-      min           = 1
-      max           = 1
-      desired       = 1
-      kubelet_flags = ["--node-labels=role=system"]
-    }
     app = {
       instance_type = "t3.small"
       min           = 1
       max           = var.app_nodes_max
       desired       = var.app_nodes_max
-      kubelet_flags = ["--node-labels=role=app", "--register-with-taints=dedicated=app:NoSchedule"]
+      kubelet_flags = ["--node-labels=role=app"]
     }
   }
 

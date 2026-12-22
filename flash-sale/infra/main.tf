@@ -4,8 +4,10 @@
 #   - self-managed node ASGs (eks:CreateNodegroup is not granted): nodes.tf
 #   - eksClusterRole / AmazonEKSNodeRole created when the lab lacks them: iam.tf
 #
-#   system ASG: 1 x t3.medium   coredns, metrics-server; also the stable NodePort target for k6
-#   app ASG:    1..3 x t3.small  shop pods, one per node (anti-affinity), tainted for shop only
+#   app ASG: 1..3 x t3.small  shop pods (one per node, anti-affinity) + coredns + metrics-server
+#
+# Instance budget: the playground kills instances beyond ~5 running at once, so the whole lab is
+# runner + 1 data host (Postgres and Redis) + at most 3 nodes.
 
 data "aws_caller_identity" "current" {}
 

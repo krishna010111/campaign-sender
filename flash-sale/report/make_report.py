@@ -597,7 +597,7 @@ def main():
     if r:
         md.append(f"| Load (requests/s) | normal {r.get('base')} · spikes A {r.get('A')} · B {r.get('B')} · C {r.get('C')} · D {r.get('D')} · E {r.get('E')} |")
     md.append("| App | 1–3 pods × 250m CPU / 512Mi (playground cap), Spring Boot 4, Tomcat 200 threads |")
-    md.append("| Postgres host | t3.medium, max_connections 60 |\n")
+    md.append("| Data host | one t3.medium running Postgres (max_connections 60) and Redis (CPU-limited container) |\n")
     md.append("How to read this: each experiment ran twice with the same load, first with the naive code/config, then with "
               "the fix switched on at runtime (no redeploy). Numbers are measured; the explanations are the lab's. "
               "Times on the charts are seconds since that half started; the yellow band is the peak.\n")

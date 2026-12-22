@@ -23,8 +23,6 @@ spec:
       labels: { app: shop }
     spec:
       nodeSelector: { role: app }
-      tolerations:
-        - { key: dedicated, operator: Equal, value: app, effect: NoSchedule }
       # One shop pod per app node, so more pods means more nodes (scenario 6 shows the node wait).
       affinity:
         podAntiAffinity:

@@ -63,7 +63,6 @@ rcli CONFIG RESETSTAT >/dev/null 2>&1
 } > "$D/app_logs.txt" 2>&1
 
 # Host metrics: vmstat from the data hosts (whole file each time; small).
-for h in postgres:$PG_IP redis:$REDIS_IP; do
-  curl -s --max-time 5 "http://${h#*:}:9100/vmstat.log" -o "$RESULTS/vmstat_${h%%:*}.log" || true
-done
+# (Postgres and Redis share one host: one vmstat log)
+curl -s --max-time 5 "http://$PG_IP:9100/vmstat.log" -o "$RESULTS/vmstat_data.log" || true
 log "snapshot $PHASE done"

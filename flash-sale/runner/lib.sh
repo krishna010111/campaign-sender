@@ -131,7 +131,10 @@ prune_app_nodes() {
     (( count <= keep )) && break
     if ! grep -qx "$n" <<<"$busy"; then
       id=${id##*/}
-      log "terminating empty app node $n ($id)"
+      # drain first: coredns and metrics-server also live on app nodes and must move to the
+      # node we keep before this one disappears
+      kubectl drain "$n" --ignore-daemonsets --delete-emptydir-data --force --timeout=90s >/dev/null 2>&1
+      log "terminating drained app node $n ($id)"
       aws autoscaling terminate-instance-in-auto-scaling-group --instance-id "$id" --should-decrement-desired-capacity >/dev/null \
         && kubectl delete node "$n" --wait=false >/dev/null 2>&1
       count=$(( count - 1 ))

@@ -74,8 +74,8 @@ write_meta() {
   "updated": $(date +%s),
   "kubernetes_version": "${K8S_VERSION:-}",
   "image": "${IMAGE:-}",
-  "postgres_image": "$(curl -s --max-time 3 "http://${PG_IP:-127.0.0.1}:9100/image.txt" 2>/dev/null)",
-  "redis_image": "$(curl -s --max-time 3 "http://${REDIS_IP:-127.0.0.1}:9100/image.txt" 2>/dev/null)",
+  "postgres_image": "$(curl -s --max-time 3 "http://${PG_IP:-127.0.0.1}:9100/image.txt" 2>/dev/null | sed -n 's/.*postgres=\([^ ]*\).*/\1/p')",
+  "redis_image": "$(curl -s --max-time 3 "http://${REDIS_IP:-127.0.0.1}:9100/image.txt" 2>/dev/null | sed -n 's/.*redis=\([^ ]*\).*/\1/p')",
   "redis_cpus": "$REDIS_CPUS",
   "rates": {"base": $BASE_RATE, "A": $RATE_A, "B": $RATE_B, "C": $RATE_C, "D": $RATE_D, "E": $RATE_E},
   "shape_s": {"pre": $PRE, "ramp": $RAMP, "post": $POST, "hold": {"A": $HOLD_A, "B": $HOLD_B, "C": $HOLD_C, "D": $HOLD_D, "E": $HOLD_E}},
@@ -146,7 +146,7 @@ resume_cleanup() {
   local me old
   me=$(TOKEN=$(curl -s -X PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 60') \
        && curl -s -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/instance-id)
-  old=$(aws ec2 describe-instances --filters "Name=tag:Name,Values=shop-postgres,shop-redis,flash-runner" \
+  old=$(aws ec2 describe-instances --filters "Name=tag:Name,Values=shop-data,shop-postgres,shop-redis,flash-runner" \
           "Name=instance-state-name,Values=pending,running,stopped" --query 'Reservations[].Instances[].InstanceId' --output text \
         | tr '\t' '\n' | grep -v "^${me:-none}$" | tr '\n' ' ')
   if [[ -n "${old// /}" ]]; then
@@ -171,10 +171,22 @@ resume_eks() {
       "IpProtocol=tcp,FromPort=$from,ToPort=$to,IpRanges=[{CidrIp=$cidr,Description=\"$desc\"}]" 2>&1) \
       || grep -q InvalidPermission.Duplicate <<<"$out" || { echo "$out"; return 1; }
   done
-  aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names shop-system shop-app \
+  aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names shop-app \
     --query 'AutoScalingGroups[].[AutoScalingGroupName,DesiredCapacity]' --output text
   # B needs all 3 app nodes at the start of the run
   aws autoscaling update-auto-scaling-group --auto-scaling-group-name shop-app --desired-capacity 3
+}
+
+# k6 sends traffic to the NodePort of every Ready app node (any node forwards to any pod).
+# Recomputed before each phase because scenario B removes and adds nodes.
+refresh_targets() {
+  local ips
+  ips=$(kubectl get nodes -l role=app -o json 2>/dev/null | jq -r '[.items[]
+        | select(any(.status.conditions[]; .type == "Ready" and .status == "True"))
+        | .status.addresses[] | select(.type == "InternalIP") | "http://\(.address):30080"] | join(",")')
+  [[ -n "$ips" ]] && TARGETS=$ips
+  export TARGETS
+  log "load targets: $TARGETS"
 }
 
 build_image() {
@@ -207,7 +219,7 @@ install_metrics_server() {
   helm repo add metrics-server https://kubernetes-sigs.github.io/metrics-server/ >> "$WORK/helm.log" 2>&1
   helm repo update >> "$WORK/helm.log" 2>&1
   local args=(upgrade --install metrics-server metrics-server/metrics-server -n metrics-server --create-namespace
-    --set nodeSelector.role=system --set resources.requests.cpu=50m --set resources.requests.memory=64Mi
+    --set resources.requests.cpu=50m --set resources.requests.memory=64Mi
     --set resources.limits.cpu=200m --set resources.limits.memory=256Mi)
   helm "${args[@]}" --version 3.14.0 >> "$WORK/helm.log" 2>&1 || helm "${args[@]}" >> "$WORK/helm.log" 2>&1 \
     || kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml >> "$WORK/helm.log" 2>&1
@@ -260,10 +272,10 @@ setup() {
   export RESUME
 
   $TF init -input=false > "$WORK/tf.log" 2>&1 || fail_setup "terraform init"
-  log "terraform: ECR + Postgres + Redis hosts first"
+  log "terraform: ECR + the data host (Postgres + Redis) first"
   local ecr_target=(-target=aws_ecr_repository.shop)
   [[ "$RESUME" == 1 ]] && ecr_target=()   # the repository exists already; the image build just pushes to it
-  tf_apply "$WORK/tf.log" "${ecr_target[@]}" -target=aws_instance.postgres -target=aws_instance.redis \
+  tf_apply "$WORK/tf.log" "${ecr_target[@]}" -target=aws_instance.data \
     -target=aws_vpc_security_group_ingress_rule.data -target=aws_vpc_security_group_egress_rule.data \
     || fail_setup "terraform (ECR + data hosts)"
 
@@ -275,7 +287,7 @@ setup() {
     ( tf_apply "$WORK/tf-eks.log"; echo $? > "$WORK/tf-eks.rc" ) &
   fi
 
-  PG_IP=$(instance_ip shop-postgres); REDIS_IP=$(instance_ip shop-redis)
+  PG_IP=$(instance_ip shop-data); REDIS_IP=$PG_IP   # one host runs both (instance budget)
   export PG_IP REDIS_IP
   log "postgres $PG_IP, redis $REDIS_IP"
 
@@ -291,13 +303,12 @@ setup() {
   export APP_ASG
   aws eks update-kubeconfig --name shop --region "$AWS_REGION" >/dev/null || fail_setup "kubeconfig"
 
-  wait_for "1 system node + 3 app nodes" 600 bash -c '(( $(kubectl get nodes --no-headers 2>/dev/null | grep -c " Ready") >= 4 ))' \
+  wait_for "3 app nodes" 600 nodes_at_least 3 \
     || fail_setup "nodes did not join"
   install_metrics_server || log "WARNING: metrics-server failed: the HPA will not scale (scenario 6 is then about that)"
   deploy_shop || fail_setup "shop pods did not become ready"
 
-  TARGETS="http://$(kubectl get nodes -l role=system -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}'):30080"
-  export TARGETS
+  refresh_targets
   declare -p ACCOUNT DB_PASSWORD K8S_VERSION REGISTRY IMAGE PG_IP REDIS_IP APP_ASG TARGETS | sed 's/^declare -[a-z-]* /export /' > "$STATE"
   chmod 600 "$STATE"
 
@@ -322,6 +333,7 @@ run_half() {  # run_half NAME K6_PHASE RATE RETRY HOLD [MAX_VUS]
   local name=$1 kphase=$2 rate=$3 retry=$4 hold=$5 maxvus=${6:-600}
   local dur=$(( PRE + 2 * RAMP + hold + POST ))
   stopping && { echo "$name" >> "$WORK/skipped"; return 1; }
+  refresh_targets
   set_phase "$name"
   local raw="$WORK/k6_$name.csv.gz"
   timeout $(( dur + 120 )) k6 run --quiet \
@@ -352,6 +364,7 @@ baseline() {
   (( $(time_left) - MARGIN_S - need < d )) && d=$(( $(time_left) - MARGIN_S - need ))
   (( d < ${BASELINE_MIN_S:-300} )) && d=${BASELINE_MIN_S:-300}
   reset_data; all_fixed
+  refresh_targets
   set_phase baseline
   timeout $(( d + 60 )) k6 run --quiet -e TARGETS="$TARGETS" -e PHASE=baseline -e DURATION_S="$d" -e BASE_RATE="$BASE_RATE" \
     -e SUMMARY_FILE="$RESULTS/k6_summary_baseline.json" --out csv="$WORK/k6_baseline.csv.gz" "$LAB_DIR/k6/shop.js" \

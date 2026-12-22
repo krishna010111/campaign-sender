@@ -74,7 +74,17 @@ left=$(( (deadline - $(date +%s)) / 60 ))
 (( left >= 75 )) || die "only $left min of lab left; the run needs ~105. Start a fresh lab."
 say "Lab ends $(date -d "@$deadline" '+%H:%M %Z') ($left min from now)"
 
-# --- 4. Launch the runner --------------------------------------------------------------------------
+# --- 4. Instance budget ------------------------------------------------------------------------------
+# The playground kills instances beyond ~5 running at once. The lab uses exactly 5 at its peak:
+# runner + data host + 3 nodes. Anything else running will push it over the limit.
+running=$(aws ec2 describe-instances --filters Name=instance-state-name,Values=pending,running \
+  --query 'length(Reservations[].Instances[])' --output text)
+if (( running > 0 )); then
+  say "WARNING: $running instance(s) already running in this account. The lab needs 5 at its peak and the"
+  say "playground kills instances beyond ~5, so these may break the run. Best: start a fresh lab."
+fi
+
+# --- 5. Launch the runner --------------------------------------------------------------------------
 VPC=$(aws ec2 describe-vpcs --filters Name=is-default,Values=true --query 'Vpcs[0].VpcId' --output text)
 [[ "$VPC" == vpc-* ]] || die "no default VPC"
 SUBNET=$(aws ec2 describe-subnets --filters "Name=vpc-id,Values=$VPC" Name=default-for-az,Values=true Name=availability-zone,Values=us-east-1a \
