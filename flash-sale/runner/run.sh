@@ -60,6 +60,18 @@ watchdog() {
   compgen -G "$WORK/finished.*" >/dev/null || { log "watchdog: final publish"; publish "watchdog final (lab time almost over)"; }
 }
 
+# During setup nothing else is pushed for ~30 min. A heartbeat every 3 min pushes the event log and
+# the tails of the setup logs, so if the runner dies or hangs we can see the last step it reached.
+heartbeat() {
+  while [[ ! -f "$WORK/setup-ok" ]] && ! compgen -G "$WORK/finished.*" >/dev/null; do
+    sleep 180
+    for f in "$WORK"/tf.log "$WORK"/tf-eks.log "$WORK"/build.log "$WORK"/helm.log "$WORK"/seed.log; do
+      [[ -f "$f" ]] && tail -n 60 "$f" > "$RESULTS/$(basename "$f").tail.txt"
+    done
+    publish "heartbeat (setup, $(( ($(date +%s) - STARTED) / 60 )) min)"
+  done
+}
+
 stopping() { [[ -f "$WORK/STOP" ]]; }
 fits() { (( $(time_left) - MARGIN_S >= $1 )); }
 
@@ -94,7 +106,7 @@ finish() {
   sleep 6
   jobs -p | xargs -r kill 2>/dev/null
   wait 2>/dev/null
-  for f in "$WORK"/tf.log "$WORK"/tf-eks.log "$WORK"/build.log; do
+  for f in "$WORK"/tf.log "$WORK"/tf-eks.log "$WORK"/build.log "$WORK"/helm.log "$WORK"/seed.log; do
     [[ -f "$f" ]] && tail -n 80 "$f" > "$RESULTS/$(basename "$f").tail.txt"
   done
   if [[ -f "$WORK/setup-ok" ]]; then write_meta "complete"; else write_meta "setup-failed"; fi
@@ -463,6 +475,7 @@ declare -A NEED=([A]=700 [B]=1700 [C]=560 [D]=700 [E]=580)
 # ------------------------------------------------------------------------------------------------
 main() {
   watchdog &
+  heartbeat &
   write_meta "setup"
   publish "runner started"
   if [[ "${SKIP_SETUP:-0}" == 1 ]]; then
