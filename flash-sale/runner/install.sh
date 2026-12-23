@@ -15,6 +15,8 @@ KUBECTL=v1.36.6
 HELM=v3.22.1
 K6=v2.3.0
 MAVEN=3.9.16
+PROMETHEUS=3.13.7          # LTS
+GRAFANA_URL=https://dl.grafana.com/grafana/release/13.2.4/grafana_13.2.4_38252365904_linux_amd64.tar.gz
 
 retry() { for i in 1 2 3; do "$@" && return 0; sleep $(( i * 5 )); done; return 1; }
 
@@ -33,9 +35,15 @@ retry curl -fsSL "https://github.com/grafana/k6/releases/download/${K6}/k6-${K6}
 retry curl -fsSL "https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/${MAVEN}/apache-maven-${MAVEN}-bin.tar.gz" -o mvn.tgz \
   && tar xzf mvn.tgz -C /opt && ln -sf "/opt/apache-maven-${MAVEN}/bin/mvn" /usr/local/bin/mvn
 
-for t in terraform kubectl helm k6 mvn psql java jq git aws python3; do
+# Live dashboard (optional: the lab runs without it)
+retry curl -fsSL "https://github.com/prometheus/prometheus/releases/download/v${PROMETHEUS}/prometheus-${PROMETHEUS}.linux-amd64.tar.gz" -o prom.tgz \
+  && tar xzf prom.tgz && mv "prometheus-${PROMETHEUS}.linux-amd64/prometheus" /usr/local/bin/prometheus
+retry curl -fsSL "$GRAFANA_URL" -o grafana.tgz && tar xzf grafana.tgz -C /opt
+
+for t in terraform kubectl helm k6 mvn psql java jq git aws python3 prometheus; do
   command -v "$t" >/dev/null && echo "ok      $t" || echo "MISSING $t"
 done
+ls -d /opt/grafana* >/dev/null 2>&1 && echo "ok      grafana" || echo "MISSING grafana"
 
 rm -rf /opt/lab && mkdir -p /opt/lab && cd /opt/lab || exit 1
 git init -q && git remote add origin "https://github.com/${REPO}.git"

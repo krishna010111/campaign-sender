@@ -44,6 +44,34 @@ instance and prints the results URL. That takes about a minute. Then close the t
   started the lab 5 minutes ago. To be exact: `export LAB_ENDS_AT=14:35` (your local time).
 - Run only some experiments: `export EXPERIMENTS="A B C"`.
 
+## Watching it live (Lab 1)
+
+Pass your laptop's public IP when you start the run (`curl -s ifconfig.me` **on the laptop**):
+
+```bash
+export LAPTOP_IP=203.0.113.7
+```
+
+When setup is done (~30 min), `LIVE.md` in the results folder has three links, all open to that IP only:
+
+- **Grafana** (`http://<runner>:3000`): one dashboard, laid out the way you'd debug.
+  - *Now*: the phase that is running (red = bottleneck on, green = fix on), what it is, time left, the timeline.
+  - *Users (RED)*: rate, errors and p95/p99 latency per endpoint, with the 300 ms SLO line, and requests sent vs user actions (retries).
+  - *App, Redis, Postgres (USE)*: utilization, saturation and errors of each resource: CPU, Tomcat threads, the DB pool, Redis CPU/ops/bandwidth/PING, Postgres connections/locks/rows scanned.
+  - *Kubernetes*: pods ready/pending, HPA, nodes, ASG.
+- **The shop** behind a load balancer. Run the probe on your laptop: it calls the product page, checkout and "my orders" every 2 s and colours each response (green < 300 ms, yellow < 1 s, red), next to the current phase:
+
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/krishna010111/campaign-sender/flash-sale/flash-sale/laptop-probe.sh -o laptop-probe.sh
+  bash laptop-probe.sh <shop URL> <phase URL>      # both from LIVE.md
+  ```
+
+- **Phase notifications**: tell Claude the run started, and it watches the runner's phase-start pushes and notifies your phone at each phase, with the question to predict before you look.
+
+How to use a phase: read the prediction question, write your answer, watch the probe go yellow/red, then find on the dashboard which panel moved **first**. The report later shows the measured order of signals, and a write-up table for your prediction.
+
+**New in Lab 1:** a **capacity curve** right after the baseline: the rate steps up every 50 s until latency bends. The report plots latency against throughput, marks the knee, and checks Little's law (requests in flight = throughput × latency) with the measured numbers.
+
 ## Timeline (2-hour lab)
 
 | From lab start | What the runner does |
@@ -54,7 +82,8 @@ instance and prints the results URL. That takes about a minute. Then close the t
 | 0:12–0:32 | Terraform: EKS + nodes (in the background); meanwhile builds the image with Jib and loads the schema and 1.7M rows |
 | 0:32–0:38 | metrics-server, deploys the shop (3 pods), warms the JVMs |
 | 0:38–0:48 | **baseline**: 10 minutes of normal traffic |
-| 0:48–1:50 | **A, B, C, D, E**, each naive then fixed |
+| 0:48–0:57 | **capacity curve** |
+| 0:57–2:00 | **A, B, C, D, E**, each naive then fixed (labs have lasted ~3 h; on a 2 h lab E and D are skipped) |
 | before 1:53 | watchdog stops whatever is running and pushes the final results |
 
 Results are pushed after every phase, so if the lab dies early you keep everything up to that point.

@@ -11,7 +11,9 @@
 #   LAB_ENDS_AT=14:35     when the lab's 2 hours end (your local time, or any `date -d` string).
 #                         Default: read from the lab's IAM policy, else now + 115 min.
 #   LAB_ELAPSED_MIN=10    minutes since you started the lab, if LAB_ENDS_AT and the policy are unknown
-#   EXPERIMENTS="A B C"   run only some experiments (default: A B C D E)
+#   LAPTOP_IP=203.0.113.7 your laptop's public IP (run `curl -s ifconfig.me` ON THE LAPTOP): opens the
+#                         live Grafana dashboard and a public shop URL to that IP only
+#   EXPERIMENTS="K A B"   run only some experiments (default: K A B C D E; K = capacity curve)
 set -euo pipefail
 
 REPO=${REPO:-krishna010111/campaign-sender}
@@ -100,6 +102,16 @@ if [[ "$SG" != sg-* ]]; then
     --vpc-id "$VPC" --query GroupId --output text)
 fi
 
+if [[ -n "${LAPTOP_IP:-}" ]]; then
+  [[ "$LAPTOP_IP" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || die "LAPTOP_IP must look like 203.0.113.7 (got '$LAPTOP_IP')"
+  for port in 3000 9500; do   # Grafana, and the phase endpoint the laptop probe reads
+    aws ec2 authorize-security-group-ingress --group-id "$SG" --protocol tcp --port "$port" --cidr "$LAPTOP_IP/32" >/dev/null 2>&1 || true
+  done
+  say "Live dashboard and shop URL will be open to $LAPTOP_IP only"
+else
+  say "No LAPTOP_IP: the experiments run, but there's no live dashboard or shop URL for your laptop"
+fi
+
 RUN_ID=$(date -u +%Y%m%d-%H%M)
 envline() { printf 'export %s=%q\n' "$1" "$2"; }
 ENVFILE=$(
@@ -107,7 +119,7 @@ ENVFILE=$(
   [[ -n "$ST" ]] && envline AWS_SESSION_TOKEN "$ST"
   envline AWS_REGION "$AWS_REGION"; envline GH_TOKEN "$GH_TOKEN"; envline REPO "$REPO"; envline BRANCH "$BRANCH"
   envline COMMIT "$COMMIT"; envline RUN_ID "$RUN_ID"; envline DEADLINE_EPOCH "$deadline"
-  for v in EXPERIMENTS BASE_RATE RATE_A RATE_B RATE_C RATE_D RATE_E BASELINE_S REDIS_CPUS RECENT_SEED; do
+  for v in LAPTOP_IP EXPERIMENTS BASE_RATE RATE_A RATE_B RATE_C RATE_D RATE_E BASELINE_S REDIS_CPUS RECENT_SEED; do
     [[ -n "${!v:-}" ]] && envline "$v" "${!v}"
   done
   true
@@ -139,7 +151,7 @@ $(say "Runner started: $IID (run $RUN_ID)")
 
     $URL
 
-  The report (REPORT.md in that folder) is rebuilt by a GitHub Action after every push,
-  and runner-events.log there shows what the runner is doing.
+  When setup is done (~30 min), LIVE.md in that folder has your Grafana and shop links,
+  the laptop probe command and the phase schedule. REPORT.md is rebuilt after every phase.
   You can close this window now.
 EOF

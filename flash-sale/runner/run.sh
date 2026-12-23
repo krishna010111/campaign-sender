@@ -40,12 +40,38 @@ HOLD_A=${HOLD_A:-190}; HOLD_B=${HOLD_B:-270}; HOLD_C=${HOLD_C:-130}; HOLD_D=${HO
 REDIS_CPUS=${REDIS_CPUS:-0.1}
 MAX_VUS_D=${MAX_VUS_D:-1500}        # a retry storm needs many concurrent clients; each VU costs runner memory
 RECENT_SEED=${RECENT_SEED:-3000}
+CAP_START=${CAP_START:-60}; CAP_STEP=${CAP_STEP:-60}; CAP_STEPS=${CAP_STEPS:-10}; CAP_STEP_S=${CAP_STEP_S:-50}
 MARGIN_S=${MARGIN_S:-420}            # stop starting new work this long before the deadline
-EXPERIMENTS=${EXPERIMENTS:-"A B C D E"}
+EXPERIMENTS=${EXPERIMENTS:-"K A B C D E"}
+
+# What each phase is, and the question to answer BEFORE looking at the dashboards.
+declare -A DESC=(
+  [baseline]="normal traffic: learn what healthy looks like"
+  [capacity]="capacity curve: load steps up every ${CAP_STEP_S}s until latency bends"
+  [A-naive]="hot key + cache stampede, NAIVE: everyone reads the same big Redis list, 30 s TTL with no protection"
+  [A-fixed]="hot key + cache stampede, FIXED: per-pod 1 s cache, bounded list, single-flight, stale-while-revalidate"
+  [B-naive]="pool exhaustion + scaling lag, NAIVE: 1 pod on 1 node, HPA at 80%, pool 30/pod vs 60 DB connections"
+  [B-fixed]="pool exhaustion + scaling lag, FIXED: 3 nodes + 2 pods warm, HPA at 50%, pool 8/pod, fail fast"
+  [C-naive]="row-lock contention, NAIVE: SELECT FOR UPDATE + payment call inside the transaction"
+  [C-fixed]="row-lock contention, FIXED: pay first, then one conditional UPDATE"
+  [D-naive]="retry storm, NAIVE: payment provider slows down for 60 s; clients retry instantly, no timeouts"
+  [D-fixed]="retry storm, FIXED: backoff + jitter + retry budget, 800 ms timeout, bulkhead, load shedding"
+  [E-naive]="missing index + N+1, NAIVE: 'my orders' scans 400k rows and runs ~60 queries per page"
+  [E-fixed]="missing index + N+1, FIXED: index created online, one JOIN"
+)
+declare -A ASK=(
+  [baseline]="Note p95 latency, app CPU, Redis CPU and Postgres connections: these are your 'normal'."
+  [capacity]="At what request rate will p95 pass 300 ms? Which resource will hit its limit first?"
+  [A-naive]="Will Redis or the app pods run out of CPU first? What happens every 30 seconds?"
+  [B-naive]="How long until a 3rd pod is Ready? What will the 3rd pod log when it talks to Postgres?"
+  [C-naive]="Checkouts are offered at ${RATE_C:-100}/s. How many will succeed per second? Will CPU be high or low?"
+  [D-naive]="When the payment provider recovers after 60 s, will the shop recover too? Will product pages (which don't use payments) fail?"
+  [E-naive]="Which grows faster: Postgres CPU or queries per second? What will EXPLAIN show?"
+)
 
 STATE=$WORK/state.env
 ulimit -n 65536 2>/dev/null || true
-echo "setup" > "$PHASE_FILE"
+set_phase setup 0 "setup: building the cluster, data host and shop (no load yet)"
 STARTED=$(date +%s)
 
 # ------------------------------------------------------------------------------------------------
@@ -92,6 +118,8 @@ write_meta() {
   "rates": {"base": $BASE_RATE, "A": $RATE_A, "B": $RATE_B, "C": $RATE_C, "D": $RATE_D, "E": $RATE_E},
   "shape_s": {"pre": $PRE, "ramp": $RAMP, "post": $POST, "hold": {"A": $HOLD_A, "B": $HOLD_B, "C": $HOLD_C, "D": $HOLD_D, "E": $HOLD_E}},
   "recent_seed": $RECENT_SEED,
+  "capacity": {"start": $CAP_START, "step": $CAP_STEP, "steps": $CAP_STEPS, "step_s": $CAP_STEP_S},
+  "slo": {"p95_ms": 300, "success_pct": 99.5},
   "done": "$(cat "$WORK/done" 2>/dev/null | tr '\n' ' ')",
   "skipped": "$(cat "$WORK/skipped" 2>/dev/null | tr '\n' ' ')"
 }
@@ -156,8 +184,8 @@ instance_ip() {
 
 resume_cleanup() {
   local me old
-  me=$(TOKEN=$(curl -s -X PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 60') \
-       && curl -s -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/instance-id)
+  me=$(TOKEN=$(curl -s --max-time 2 -X PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 60') \
+       && curl -s --max-time 2 -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/instance-id)
   old=$(aws ec2 describe-instances --filters "Name=tag:Name,Values=shop-data,shop-postgres,shop-redis,flash-runner" \
           "Name=instance-state-name,Values=pending,running,stopped" --query 'Reservations[].Instances[].InstanceId' --output text \
         | tr '\t' '\n' | grep -v "^${me:-none}$" | tr '\n' ' ')
@@ -199,6 +227,60 @@ refresh_targets() {
   [[ -n "$ips" ]] && TARGETS=$ips
   export TARGETS
   log "load targets: $TARGETS"
+}
+
+# Public shop URL for your laptop (ALB, only your IP). Non-fatal.
+expose_shop() {
+  SHOP_URL=""
+  if [[ -z "${LAPTOP_IP:-}" ]]; then log "no LAPTOP_IP: no public shop URL"; return 0; fi
+  local tf="terraform -chdir=$LAB_DIR/infra/edge"
+  if $tf init -input=false > "$WORK/tf-edge.log" 2>&1 \
+     && $tf apply -input=false -auto-approve -var "laptop_cidr=${LAPTOP_IP}/32" >> "$WORK/tf-edge.log" 2>&1; then
+    SHOP_URL=$($tf output -raw shop_url)
+    log "public shop URL (your IP only): $SHOP_URL"
+  else
+    log "WARNING: load balancer failed (see tf-edge.log.tail.txt); no public shop URL, the lab continues"
+    tail -n 40 "$WORK/tf-edge.log" > "$RESULTS/tf-edge.log.tail.txt"
+  fi
+  export SHOP_URL
+}
+
+# LIVE.md: the links you need while the lab runs, pushed with "setup done".
+write_live() {
+  local ip t=$(( $(date +%s) )) line x
+  ip=$(TOKEN=$(curl -s --max-time 2 -X PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 60') \
+       && curl -s --max-time 2 -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/public-ipv4)
+  {
+    echo "# Live: run $RUN_ID"
+    echo
+    echo "| What | Link |"
+    echo "|---|---|"
+    echo "| Grafana dashboard | http://$ip:3000 (your IP only) |"
+    echo "| Shop | ${SHOP_URL:-not available}/api/products/1 |"
+    echo "| Current phase (JSON) | http://$ip:9500/phase |"
+    echo
+    echo "On your laptop:"
+    echo
+    echo '```bash'
+    echo "curl -fsSL https://raw.githubusercontent.com/$REPO/$BRANCH/flash-sale/laptop-probe.sh -o laptop-probe.sh"
+    echo "bash laptop-probe.sh ${SHOP_URL:-http://SHOP-URL} http://$ip:9500"
+    echo '```'
+    echo
+    echo "## Plan (times are estimates, UTC)"
+    echo
+    echo "| Starts ~ | Phase | What | Predict before it starts |"
+    echo "|---|---|---|---|"
+    for x in baseline capacity A-naive A-fixed B-naive B-fixed C-naive C-fixed D-naive D-fixed E-naive E-fixed; do
+      case $x in
+        baseline) line=$BASELINE_S ;; capacity) line=$(( CAP_STEPS * CAP_STEP_S + 60 )) ;;
+        A-*) line=$(( PRE + 2*RAMP + HOLD_A + POST + 50 )) ;; B-*) line=$(( PRE + 2*RAMP + HOLD_B + POST + 300 )) ;;
+        C-*) line=$(( PRE + 2*RAMP + HOLD_C + POST + 50 )) ;; D-*) line=$(( PRE + 2*RAMP + HOLD_D + POST + 50 )) ;;
+        E-*) line=$(( PRE + 2*RAMP + HOLD_E + POST + 50 )) ;;
+      esac
+      echo "| $(date -u -d "@$t" +%H:%M) | $x | ${DESC[$x]} | ${ASK[$x]:-} |"
+      t=$(( t + line ))
+    done
+  } > "$RESULTS/LIVE.md"
 }
 
 build_image() {
@@ -261,6 +343,14 @@ setup() {
   local missing=""
   for t in terraform kubectl helm k6 mvn psql java jq aws python3; do command -v "$t" >/dev/null || missing+=" $t"; done
   [[ -z "$missing" ]] || fail_setup "tools failed to install:$missing (see runner.log)"
+  bash runner/monitoring.sh >> "$WORK/monitoring.log" 2>&1
+  sleep 3
+  if curl -sf --max-time 3 http://127.0.0.1:9090/-/ready >/dev/null; then
+    export PROM_RW=http://127.0.0.1:9090/api/v1/write
+    log "live dashboard: prometheus up (grafana on :3000)"
+  else
+    log "live dashboard unavailable (prometheus did not start); the lab continues without it"
+  fi
   ACCOUNT=$(aws sts get-caller-identity --query Account --output text) || fail_setup "AWS credentials rejected"
   DB_PASSWORD=$(head -c 32 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24)
   K8S_VERSION=$(choose_k8s_version)
@@ -321,6 +411,7 @@ setup() {
   deploy_shop || fail_setup "shop pods did not become ready"
 
   refresh_targets
+  expose_shop
   declare -p ACCOUNT DB_PASSWORD K8S_VERSION REGISTRY IMAGE PG_IP REDIS_IP APP_ASG TARGETS | sed 's/^declare -[a-z-]* /export /' > "$STATE"
   chmod 600 "$STATE"
 
@@ -341,26 +432,36 @@ reset_data() {
   event "reset (redis flushed, recent:1 reseeded, stock restored)"
 }
 
-run_half() {  # run_half NAME K6_PHASE RATE RETRY HOLD [MAX_VUS]
-  local name=$1 kphase=$2 rate=$3 retry=$4 hold=$5 maxvus=${6:-600}
-  local dur=$(( PRE + 2 * RAMP + hold + POST ))
+# run_phase NAME DURATION_S [k6 -e args...]: one recorded phase. Pushes a phase-start commit (so
+# the phone notification can go out), runs k6 with the raw CSV + live Prometheus output, then
+# aggregates, snapshots and pushes the results.
+run_phase() {
+  local name=$1 dur=$2; shift 2
   stopping && { echo "$name" >> "$WORK/skipped"; return 1; }
   refresh_targets
-  set_phase "$name"
-  local raw="$WORK/k6_$name.csv.gz"
-  timeout $(( dur + 120 )) k6 run --quiet \
-    -e TARGETS="$TARGETS" -e PHASE="$kphase" -e SPIKE_RATE="$rate" -e BASE_RATE="$BASE_RATE" -e RETRY="$retry" \
-    -e PRE_S="$PRE" -e RAMP_S="$RAMP" -e HOLD_S="$hold" -e POST_S="$POST" -e DURATION_S="$hold" -e MAX_VUS="$maxvus" \
-    -e SUMMARY_FILE="$RESULTS/k6_summary_$name.json" --out csv="$raw" "$LAB_DIR/k6/shop.js" \
+  set_phase "$name" "$dur" "${DESC[$name]:-}"
+  ( publish "phase-start $name: ${DESC[$name]:-} | predict: ${ASK[$name]:-}" >/dev/null 2>&1 ) &
+  local raw="$WORK/k6_$name.csv.gz" live=()
+  [[ -n "${PROM_RW:-}" ]] && live=(--out experimental-prometheus-rw)
+  K6_PROMETHEUS_RW_SERVER_URL=${PROM_RW:-} K6_PROMETHEUS_RW_TREND_STATS='p(50),p(95),p(99)' K6_PROMETHEUS_RW_PUSH_INTERVAL=5s \
+  timeout $(( dur + 120 )) k6 run --quiet -e TARGETS="$TARGETS" -e BASE_RATE="$BASE_RATE" "$@" \
+    -e SUMMARY_FILE="$RESULTS/k6_summary_$name.json" --out csv="$raw" "${live[@]}" "$LAB_DIR/k6/shop.js" \
     >> "$RESULTS/k6-console.log" 2>&1
   local rc=$?
   event "phase-end $name (k6 exit $rc)"
-  echo "gap" > "$PHASE_FILE"
+  set_phase gap 0 "between phases: resetting data / changing settings"
   ( python3 runner/k6agg.py "$raw" "$RESULTS" "$name" >> "$RESULTS/runner-events.log" 2>&1 && rm -f "$raw" ) &
   bash runner/snapshot.sh "$name" $(( dur + 30 ))
   echo "$name" >> "$WORK/done"
   write_meta "running"
   publish "$name"
+}
+
+run_half() {  # run_half NAME K6_PHASE RATE RETRY HOLD [MAX_VUS]
+  local name=$1 kphase=$2 rate=$3 retry=$4 hold=$5 maxvus=${6:-600}
+  run_phase "$name" $(( PRE + 2 * RAMP + hold + POST )) \
+    -e PHASE="$kphase" -e SPIKE_RATE="$rate" -e RETRY="$retry" \
+    -e PRE_S="$PRE" -e RAMP_S="$RAMP" -e HOLD_S="$hold" -e POST_S="$POST" -e MAX_VUS="$maxvus"
 }
 
 brownout() {  # brownout DELAY_S LENGTH_S: the payment provider gets slow (2.5 s) for LENGTH_S seconds
@@ -376,18 +477,16 @@ baseline() {
   (( $(time_left) - MARGIN_S - need < d )) && d=$(( $(time_left) - MARGIN_S - need ))
   (( d < ${BASELINE_MIN_S:-300} )) && d=${BASELINE_MIN_S:-300}
   reset_data; all_fixed
-  refresh_targets
-  set_phase baseline
-  timeout $(( d + 60 )) k6 run --quiet -e TARGETS="$TARGETS" -e PHASE=baseline -e DURATION_S="$d" -e BASE_RATE="$BASE_RATE" \
-    -e SUMMARY_FILE="$RESULTS/k6_summary_baseline.json" --out csv="$WORK/k6_baseline.csv.gz" "$LAB_DIR/k6/shop.js" \
-    >> "$RESULTS/k6-console.log" 2>&1
-  event "phase-end baseline"
-  echo "gap" > "$PHASE_FILE"
-  ( python3 runner/k6agg.py "$WORK/k6_baseline.csv.gz" "$RESULTS" baseline >> "$RESULTS/runner-events.log" 2>&1 ) &
-  bash runner/snapshot.sh baseline $(( d + 30 ))
-  echo baseline >> "$WORK/done"
-  write_meta "running"
-  publish "baseline"
+  run_phase baseline "$d" -e PHASE=baseline -e DURATION_S="$d"
+}
+
+# K: capacity curve -------------------------------------------------------------------------------
+# Everything fixed, 3 pods, the normal traffic mix; the rate steps up every CAP_STEP_S seconds.
+# Where p95 bends is the system's knee; the report plots latency against throughput.
+exp_K() {
+  reset_data; all_fixed
+  run_phase capacity $(( CAP_STEPS * CAP_STEP_S )) -e PHASE=capacity \
+    -e CAP_START="$CAP_START" -e CAP_STEP="$CAP_STEP" -e CAP_STEPS="$CAP_STEPS" -e CAP_STEP_S="$CAP_STEP_S" -e MAX_VUS=800
 }
 
 # A: hot key + cache stampede -------------------------------------------------------------------
@@ -470,7 +569,7 @@ exp_E() {
   run_half E-fixed E "$RATE_E" none "$HOLD_E"
 }
 
-declare -A NEED=([A]=700 [B]=1700 [C]=560 [D]=700 [E]=580)
+declare -A NEED=([K]=600 [A]=700 [B]=1700 [C]=560 [D]=700 [E]=580)
 
 # ------------------------------------------------------------------------------------------------
 main() {
@@ -490,6 +589,7 @@ main() {
   fi
   OUT=$RESULTS PHASE_FILE=$PHASE_FILE STOP_FILE=$WORK/stop-collector REDIS_HOST=$REDIS_IP PGHOST=$PG_IP PGUSER=postgres PGPASSWORD=$DB_PASSWORD \
     PGDATABASE=shop APP_ASG=$APP_ASG MAX_CONNECTIONS=60 python3 runner/collect.py >> "$WORK/collector.log" 2>&1 &
+  write_live
   write_meta "running"
   publish "setup done"
 

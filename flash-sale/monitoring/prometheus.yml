@@ -1,0 +1,11 @@
+# Prometheus on the runner. Two sources:
+#  - the collector's live endpoint (:9500): Redis, Postgres, Kubernetes and app numbers every 5 s,
+#    the same values that go into the CSVs, plus the current phase
+#  - k6 pushes its own metrics (latency percentiles, request and error rates) by remote write
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+scrape_configs:
+  - job_name: lab
+    static_configs:
+      - targets: ["127.0.0.1:9500"]

@@ -20,7 +20,13 @@ event() {
   log "event: $*"
 }
 
-set_phase() { echo "$1" > "$PHASE_FILE"; event "phase-start $1"; }
+# set_phase NAME [DURATION_S] [DESCRIPTION]: also writes phase.json for the live dashboard
+set_phase() {
+  echo "$1" > "$PHASE_FILE"
+  python3 -c 'import json,sys,time; json.dump({"phase": sys.argv[1], "duration": int(sys.argv[2]), "desc": sys.argv[3], "started": int(time.time())}, open(sys.argv[4], "w"))' \
+    "$1" "${2:-0}" "${3:-}" "$(dirname "$PHASE_FILE")/phase.json" 2>/dev/null
+  [[ "$1" == gap ]] || event "phase-start $1"
+}
 
 time_left() { echo $(( DEADLINE_EPOCH - $(date +%s) )); }
 

@@ -30,7 +30,7 @@ jobs:
       - run: terraform fmt -check -recursive infra
       - run: terraform fmt -check -recursive flash-sale/infra
       - run: |
-          for d in infra/00-ecr infra/10-eks flash-sale/infra; do
+          for d in infra/00-ecr infra/10-eks flash-sale/infra flash-sale/infra/edge; do
             terraform -chdir=$d init -backend=false -input=false
             terraform -chdir=$d validate
           done
@@ -47,5 +47,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: shellcheck -S warning flash-sale/bootstrap.sh flash-sale/runner/*.sh
-      - run: python3 -m py_compile flash-sale/runner/*.py flash-sale/report/*.py
+      - run: shellcheck -S warning flash-sale/bootstrap.sh flash-sale/laptop-probe.sh flash-sale/runner/*.sh
+      - run: python3 -m py_compile flash-sale/runner/*.py flash-sale/report/*.py flash-sale/monitoring/*.py
+      - run: python3 -c "import json; json.load(open('flash-sale/monitoring/grafana/dashboards/flash-sale.json'))"

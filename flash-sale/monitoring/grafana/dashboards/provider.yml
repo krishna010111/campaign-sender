@@ -1,0 +1,6 @@
+apiVersion: 1
+providers:
+  - name: flash-sale
+    type: file
+    options:
+      path: __DASHBOARDS__

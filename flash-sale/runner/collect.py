@@ -37,8 +37,14 @@ NS = os.environ.get("NAMESPACE", "shop")
 KUBECTL = shutil.which("kubectl") if not os.environ.get("NO_KUBECTL") else None
 
 
+LIVE = {}           # csv name -> latest row as a dict (served on /metrics for Prometheus)
+LIVE_PODS = {}      # pod name -> latest row from pods.csv
+
+
 class Writer:
     def __init__(self, name, header):
+        self.name = name
+        self.header = header
         path = os.path.join(OUT, name)
         new = not os.path.exists(path)
         self.f = open(path, "a", newline="")
@@ -50,6 +56,11 @@ class Writer:
     def row(self, values):
         self.w.writerow(values)
         self.f.flush()
+        d = dict(zip(self.header, values))
+        if self.name == "pods.csv":
+            LIVE_PODS[str(d.get("pod"))] = (time.time(), d)
+        elif self.name != "redis_slowlog.csv":
+            LIVE[self.name] = d
 
 
 def phase():
@@ -347,8 +358,97 @@ class ClusterSampler:
                       round(rates["errors"], 1), round(rates["shed"], 1), round(rates["payments"], 1)])
 
 
+# ------------------------------------------------------------------------------------------------
+# Live view: the same numbers as the CSVs, served for Prometheus/Grafana and the laptop probe
+# ------------------------------------------------------------------------------------------------
+PHASE_JSON = os.environ.get("PHASE_JSON", os.path.join(os.path.dirname(PHASE_FILE), "phase.json"))
+
+
+# Same order as monitoring/make_dashboard.py: Grafana maps these numbers back to names and colours.
+PHASES = ["setup", "gap", "baseline", "capacity", "A-naive", "A-fixed", "B-naive", "B-fixed",
+          "C-naive", "C-fixed", "D-naive", "D-fixed", "E-naive", "E-fixed", "end"]
+
+
+def phase_info():
+    try:
+        with open(PHASE_JSON) as f:
+            info = json.load(f)
+    except (OSError, ValueError):
+        info = {"phase": phase(), "desc": "", "started": 0, "duration": 0}
+    now = time.time()
+    info["elapsed"] = int(now - info.get("started", now)) if info.get("started") else 0
+    info["remaining"] = max(0, int(info.get("started", 0) + info.get("duration", 0) - now)) if info.get("duration") else 0
+    return info
+
+
+def esc(v):
+    return str(v).replace("\\", "\\\\").replace('"', "'").replace("\n", " ")
+
+
+def metrics_text():
+    out = []
+    info = phase_info()
+    out.append(f'flash_phase{{phase="{esc(info.get("phase", "-"))}",desc="{esc(info.get("desc", ""))}"}} 1')
+    out.append(f"flash_phase_index {PHASES.index(info.get('phase')) if info.get('phase') in PHASES else 1}")
+    out.append(f"flash_phase_elapsed_seconds {info['elapsed']}")
+    out.append(f"flash_phase_remaining_seconds {info['remaining']}")
+    for csvname, row in list(LIVE.items()):
+        src = csvname.replace(".csv", "")
+        for k, v in row.items():
+            if k in ("ts", "phase"):
+                continue
+            try:
+                out.append(f"flash_{src}_{k} {float(v)}")
+            except (TypeError, ValueError):
+                continue
+    cutoff = time.time() - 30   # forget pods that stopped answering 30 s ago
+    for pod, (t, row) in list(LIVE_PODS.items()):
+        if t < cutoff:
+            continue
+        for k, v in row.items():
+            if k in ("ts", "phase", "pod"):
+                continue
+            try:
+                out.append(f'flash_pod_{k}{{pod="{esc(pod)}"}} {float(v)}')
+            except (TypeError, ValueError):
+                continue
+    return "\n".join(out) + "\n"
+
+
+def serve(port):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class H(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            if self.path.startswith("/metrics"):
+                body, ctype = metrics_text().encode(), "text/plain; version=0.0.4"
+            elif self.path.startswith("/phase"):
+                body, ctype = json.dumps(phase_info()).encode(), "application/json"
+            else:
+                self.send_response(404)
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+
+    import threading
+    srv = ThreadingHTTPServer(("0.0.0.0", port), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    print(f"collector: live metrics on :{port}/metrics and :{port}/phase", flush=True)
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
+    try:
+        serve(int(os.environ.get("LIVE_PORT", "9500")))
+    except OSError as e:
+        print(f"collector: live endpoint disabled: {e}", flush=True)
     samplers = []
     if os.environ.get("REDIS_HOST"):
         samplers.append(RedisSampler(os.environ["REDIS_HOST"]))

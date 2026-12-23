@@ -1,6 +1,7 @@
 // Load for the flash-sale lab. One script, one phase per run:
 //
 //   PHASE=baseline  normal traffic only, DURATION_S long
+//   PHASE=capacity  normal traffic mix, rate stepping up: CAP_START, +CAP_STEP every CAP_STEP_S, CAP_STEPS steps
 //   PHASE=A         hot key + stampede: everyone opens the flash product's page
 //   PHASE=B         pool exhaustion + scaling lag: mixed traffic big enough to make the HPA scale
 //   PHASE=C         lock contention: everyone buys the flash product
@@ -34,7 +35,12 @@ const attempts = new Counter('shop_attempts');  // every HTTP attempt, retries i
 const errors = new Counter('shop_errors');      // failed attempts, tagged with the reason
 const retries = new Counter('shop_retries');
 
-const scenarios = {
+const CAP = {
+  start: Number(__ENV.CAP_START || 60), step: Number(__ENV.CAP_STEP || 60),
+  steps: Number(__ENV.CAP_STEPS || 10), stepS: Number(__ENV.CAP_STEP_S || 50),
+};
+
+const scenarios = PHASE === 'capacity' ? {} : {
   baseline: {
     executor: 'constant-arrival-rate',
     rate: BASE_RATE,
@@ -45,7 +51,18 @@ const scenarios = {
     exec: 'baseline',
   },
 };
-if (PHASE !== 'baseline') {
+if (PHASE === 'capacity') {
+  // A staircase: 5 s to climb to the next rate, then hold it. The report reads latency at each step.
+  const stages = [];
+  for (let i = 0; i < CAP.steps; i++) {
+    const r = CAP.start + i * CAP.step;
+    stages.push({ duration: '5s', target: r }, { duration: `${CAP.stepS - 5}s`, target: r });
+  }
+  scenarios.capacity = {
+    executor: 'ramping-arrival-rate', startRate: CAP.start, timeUnit: '1s',
+    preAllocatedVUs: 100, maxVUs: MAX_VUS, stages, exec: 'baseline',
+  };
+} else if (PHASE !== 'baseline') {
   scenarios.spike = {
     executor: 'ramping-arrival-rate',
     startRate: 0,

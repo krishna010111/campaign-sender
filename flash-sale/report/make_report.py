@@ -563,6 +563,184 @@ def charts_for(x):
     return chart(f"{x}.png", SCENARIOS[x]["title"], panels, pair(x))
 
 
+
+# ----------------------------------------------------------------------------------------------
+# Capacity curve, SLO, leading signals, write-ups
+# ----------------------------------------------------------------------------------------------
+SLO_P95_MS = META.get("slo", {}).get("p95_ms", 300)
+SLO_SUCCESS = META.get("slo", {}).get("success_pct", 99.5)
+
+
+def capacity_steps():
+    """One row per load step: offered rate, achieved, latency, and what the app/DB looked like."""
+    c = META.get("capacity")
+    s, e = phase_window("capacity")
+    if not c or s is None:
+        return []
+    out = []
+    for i in range(int(c["steps"])):
+        t0 = s + i * c["step_s"] + 15          # skip the climb and let it settle
+        t1 = s + (i + 1) * c["step_s"]
+        rows = [r for r in rows_in(K6, t0, t1) if r["phase"] == "capacity" and r["name"] == "all"]
+        if not rows:
+            continue
+        secs = max(5, len(rows) * 5)
+        reqs = sum(int(r["reqs"]) for r in rows)
+        fail = sum(int(r["fail"]) for r in rows)
+        med = lambda col: statistics.median([num(r[col]) for r in rows if num(r[col]) is not None] or [0])  # noqa: E731
+        app = rows_in(APP, t0, t1)
+        out.append({
+            "offered": c["start"] + i * c["step"], "ok_rps": (reqs - fail) / secs, "fail_pct": 100.0 * fail / reqs if reqs else 0,
+            "p50": med("p50"), "p95": med("p95"), "p99": med("p99"),
+            "cpu": agg(app, "cpu_avg_pct", avg), "inflight": agg(app, "inflight", avg),
+            "pending": agg(app, "hikari_pending", max),
+            "redis_cpu": agg(rows_in(REDIS, t0, t1), "cpu_pct", avg), "pg_active": agg(rows_in(PG, t0, t1), "active", avg),
+        })
+    return out
+
+
+def capacity_section(md):
+    steps = capacity_steps()
+    if not steps:
+        return
+    md.append("## Capacity curve: where does it bend?\n")
+    md.append("Everything fixed, 3 pods, the normal traffic mix; the request rate went up one step every "
+              f"{META['capacity']['step_s']} s. This is the system's *knee*: below it, more load costs almost no latency; "
+              "past it, queues form and latency climbs steeply (queueing theory: wait time grows like 1 / (1 − utilization)).\n")
+    knee = next((st for st in steps if st["p95"] > SLO_P95_MS or st["fail_pct"] > 1 or st["ok_rps"] < 0.9 * st["offered"]), None)
+    if knee:
+        prev = steps[max(0, steps.index(knee) - 1)]
+        md.append(f"**Knee:** the SLO (p95 < {SLO_P95_MS} ms, < 1% errors) held up to ~{prev['offered']} req/s and broke at "
+                  f"{knee['offered']} req/s (p95 {fmt(knee['p95'], ' ms')}, {fmt(knee['fail_pct'], '% failed', 1)}, app CPU "
+                  f"{fmt(knee['cpu'], '%')}). Usable capacity ≈ **{prev['offered']} req/s** for 3 × 250m pods: about "
+                  f"{prev['offered'] // 3} req/s per pod.\n")
+    else:
+        md.append(f"**No knee within the tested range:** the SLO held up to {steps[-1]['offered']} req/s.\n")
+    fig, ax = plt.subplots(1, 2, figsize=(11, 3.6))
+    xs = [st["ok_rps"] for st in steps]
+    ax[0].plot(xs, [st["p50"] for st in steps], "o-", label="p50", color=FIXED_COLOR)
+    ax[0].plot(xs, [st["p95"] for st in steps], "o-", label="p95", color="#d68910")
+    ax[0].plot(xs, [st["p99"] for st in steps], "o-", label="p99", color=NAIVE_COLOR)
+    ax[0].axhline(SLO_P95_MS, color="grey", linestyle="--", linewidth=1, label=f"SLO {SLO_P95_MS} ms")
+    ax[0].set_xlabel("successful requests/s"); ax[0].set_ylabel("ms"); ax[0].set_title("Latency vs throughput", loc="left", fontsize=10)
+    ax[0].legend(fontsize=8, frameon=False); ax[0].grid(alpha=0.25)
+    offered = [st["offered"] for st in steps]
+    ax[1].plot(offered, [st["cpu"] or 0 for st in steps], "o-", label="app CPU % (of limit)", color="#2e86c1")
+    ax[1].plot(offered, [st["redis_cpu"] or 0 for st in steps], "o-", label="Redis CPU % (of a core)", color="#8e44ad")
+    ax[1].plot(offered, [100 * st["ok_rps"] / st["offered"] for st in steps], "o--", label="achieved / offered %", color="grey")
+    ax[1].set_xlabel("offered requests/s"); ax[1].set_title("Who saturates first?", loc="left", fontsize=10)
+    ax[1].legend(fontsize=8, frameon=False); ax[1].grid(alpha=0.25)
+    for a in ax:
+        a.spines[["top", "right"]].set_visible(False)
+    fig.tight_layout()
+    fig.savefig(os.path.join(CHARTS, "capacity.png"), dpi=110)
+    plt.close(fig)
+    md.append("![capacity curve](charts/capacity.png)\n")
+    md.append("| Offered req/s | Achieved | p50 ms | p95 ms | p99 ms | Failed | App CPU | In flight (measured) | λ×W (Little's law) | Pool waiting | Redis CPU | PG active |")
+    md.append("|---|---|---|---|---|---|---|---|---|---|---|---|")
+    for st in steps:
+        little = st["ok_rps"] * st["p50"] / 1000.0
+        md.append(f"| {st['offered']} | {fmt(st['ok_rps'])} | {fmt(st['p50'])} | {fmt(st['p95'])} | {fmt(st['p99'])} | "
+                  f"{fmt(st['fail_pct'], '%', 1)} | {fmt(st['cpu'], '%')} | {fmt(st['inflight'], '', 1)} | {little:.1f} | "
+                  f"{fmt(st['pending'])} | {fmt(st['redis_cpu'], '%', 1)} | {fmt(st['pg_active'], '', 1)} |")
+    md.append("\n**Little's law** (L = λ × W): requests in flight = throughput × time each one spends inside. Compare the two "
+              "columns: they should roughly agree (λ×W uses the median latency, so it runs a little low). It is how you size "
+              "thread pools and connection pools: 200 req/s × 50 ms = 10 busy connections; at 500 ms, 100.\n")
+
+
+def slo_table(md):
+    rows = []
+    for ph in ["baseline", "capacity"] + [f"{x}-{h}" for x in "ABCDE" for h in ("naive", "fixed")]:
+        st = k6_stats(ph)
+        if not st:
+            continue
+        ok = st["p95"] is not None and st["p95"] <= SLO_P95_MS and 100 - st["fail_pct"] >= SLO_SUCCESS
+        rows.append(f"| {ph} | {fmt(st['p95'], ' ms')} | {fmt(100 - st['fail_pct'], '%', 2)} | {'✅ met' if ok else '❌ missed'} |")
+    if rows:
+        md.append(f"## SLO check (p95 < {SLO_P95_MS} ms and ≥ {SLO_SUCCESS}% success, at peak load)\n")
+        md.append("| Phase | p95 | Success | SLO |\n|---|---|---|---|")
+        md.extend(rows)
+        md.append("")
+
+
+# Signals and the level at which each counts as "moving". Ordered by how a request flows.
+SIGNALS = [
+    ("k6 p95 > 300 ms (users feel it)", K6, "p95", lambda v: v > 300, "all"),
+    ("k6 errors > 1% (users see errors)", K6, None, None, "all"),
+    ("app CPU > 90% of limit", APP, "cpu_avg_pct", lambda v: v > 90, None),
+    ("Tomcat busy threads > 150", APP, "threads_busy", lambda v: v > 150, None),
+    ("requests waiting for a DB connection", APP, "hikari_pending", lambda v: v > 0, None),
+    ("Redis CPU > 80% of its limit", REDIS, "cpu_pct", lambda v: v > 8, None),
+    ("Redis PING > 5 ms", REDIS, "ping_ms", lambda v: v > 5, None),
+    ("Postgres sessions waiting on locks", PG, "lock_waits", lambda v: v > 0, None),
+    ("Postgres connections > 50", PG, "conns", lambda v: v > 50, None),
+    ("Postgres scanning > 1M rows/s", PG, "orders_rows_scanned_s", lambda v: v > 1e6, None),
+    ("shop pods Pending", K8S, "pods_pending", lambda v: v > 0, None),
+]
+
+
+def signal_order(phase):
+    """Seconds after the spike starts at which each signal first moved (None = never)."""
+    s, e = phase_window(phase)
+    if s is None:
+        return []
+    spike = s + SHAPE.get("pre", 30)
+    found = []
+    for label, rows, col, cond, name in SIGNALS:
+        t_hit = None
+        for r in rows_in(rows, spike, e):
+            if name and r.get("name") != name:
+                continue
+            if r.get("phase") not in (phase,):
+                continue
+            if col is None:
+                reqs, fl = num(r.get("reqs")), num(r.get("fail"))
+                hit = reqs and fl is not None and fl / reqs > 0.01
+            else:
+                v = num(r.get(col))
+                hit = v is not None and cond(v)
+            if hit:
+                t_hit = int(r["ts"]) - spike
+                break
+        found.append((t_hit, label))
+    return sorted([f for f in found if f[0] is not None]) + [f for f in found if f[0] is None]
+
+
+def signals_block(x, md):
+    order = signal_order(f"{x}-naive")
+    moved = [(t, l) for t, l in order if t is not None]
+    if not moved:
+        return
+    md.append("**Which signal moved first (naive half, seconds after the spike began):**\n")
+    user_t = next((t for t, l in moved if l.startswith("k6")), None)
+    for t, l in moved:
+        lead = ""
+        if user_t is not None and not l.startswith("k6") and t < user_t:
+            lead = f" — **{user_t - t} s before users noticed**"
+        md.append(f"- +{t} s: {l}{lead}")
+    quiet = [l for t, l in order if t is None]
+    if quiet:
+        md.append(f"- never moved: {', '.join(quiet)}")
+    md.append("\nSignals that move *before* the users' latency does are the ones to alert on: they give you time to act.\n")
+
+
+def writeup_block(x, md):
+    sc = SCENARIOS[x]
+    order = [(t, l) for t, l in signal_order(f"{x}-naive") if t is not None]
+    first = next(((t, l) for t, l in order if not l.startswith("k6")), order[0] if order else None)
+    n = k6_stats(f"{x}-naive")
+    md.append("**Write-up (fill in your prediction, compare with what happened):**\n")
+    md.append("| | |\n|---|---|")
+    md.append("| My prediction (before the phase) | _…_ |")
+    md.append(f"| How you'd notice | {f'{first[1]} at +{first[0]} s' if first else '–'} |")
+    if n:
+        md.append(f"| User impact | p95 {fmt(n['p95'], ' ms')}, {fmt(n['fail_pct'], '% failed', 1)} at peak |")
+    md.append(f"| Root cause | {sc['naive']} |")
+    md.append(f"| Fix | {sc['fix']} |")
+    md.append(f"| Prevention in a real system | {sc['real']} |")
+    md.append("")
+
+
 def snapshot_block(phase, files):
     out = []
     for fname, label in files:
@@ -609,6 +787,9 @@ def main():
                   f"{fmt(b['fail_pct'], '% failed', 2)}. Redis CPU {fmt(mean_at_peak(REDIS, 'cpu_pct', 'baseline'), '%')}, "
                   f"Postgres connections {fmt(mean_at_peak(PG, 'conns', 'baseline'))}, app CPU {fmt(mean_at_peak(APP, 'cpu_avg_pct', 'baseline'), '%')}.\n")
 
+    capacity_section(md)
+    slo_table(md)
+
     for x in "ABCDE":
         sc = SCENARIOS[x]
         if phase_window(f"{x}-naive")[0] is None:
@@ -630,6 +811,8 @@ def main():
             lines.append(f"- (some measurements unavailable: {type(e).__name__})")
         md.extend(lines)
         md.append("")
+        signals_block(x, md)
+        writeup_block(x, md)
         md.append("**How to spot it yourself:**\n")
         md.extend(f"- {t}" for t in sc["look"])
         md.append(f"\n**In a real system:** {sc['real']}\n")
